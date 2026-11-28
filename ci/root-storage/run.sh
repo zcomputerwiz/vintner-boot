@@ -222,7 +222,7 @@ case "$LAYOUT" in
 case $1 in prereqs) echo; exit 0 ;; esac
 for d in /dev/vda4 /dev/vda5; do
 	echo "VBMD $d: size $(cat /sys/class/block/${d#/dev/}/size) sectors"
-	dd if="$d" bs=512 skip=8 count=1 2>/dev/null | od -A d -t x1 -N 64
+	dd if="$d" bs=512 skip=8 count=1 2>/dev/null | od -A d -t x1 -N 256
 	mdadm --examine "$d" 2>&1
 done
 cat /proc/mdstat
