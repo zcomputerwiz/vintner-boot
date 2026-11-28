@@ -396,6 +396,30 @@ states() {
 	echo "$out"
 }
 
+# The md members as a runner's mdadm writes them: Ubuntu's mdadm 4.3 sets a non-zero value in the
+# superblock's unused words (offset 224, 512 in the CI log) and the guest's Debian 6.12 kernel then
+# answers "does not have a valid v1.2 superblock" for a superblock whose checksum is correct.
+# Clear those words and fix the checksum, the way mdadm 4.4 leaves them. The array must be stopped.
+md_clear_pad() { # device
+	local w i s c
+	w=($(sudo dd if="$1" bs=512 skip=8 count=1 2>/dev/null | od -A n -t u4 -v))
+	[ "${#w[@]}" -eq 128 ] || { echo "md_clear_pad: cannot read $1" >&2; return 1; }
+	c=0
+	for i in 56 57 58 59 60 61 62 63; do [ "${w[$i]}" -eq 0 ] || c=1; w[$i]=0; done
+	[ "$c" -eq 1 ] || return 0
+	w[54]=0
+	s=0
+	for i in "${!w[@]}"; do s=$((s + w[i])); done
+	s=$(( (s & 0xffffffff) + (s >> 32) ))
+	s=$(( s & 0xffffffff ))
+	for i in 0 1 2 3; do
+		printf "\\$(printf %03o $(( (s >> (8 * i)) & 255 )))" |
+			sudo dd of="$1" bs=1 seek=$((8 * 512 + 216 + i)) conv=notrunc 2>/dev/null
+	done
+	sudo dd if=/dev/zero of="$1" bs=1 seek=$((8 * 512 + 224)) count=32 conv=notrunc 2>/dev/null
+	echo "md_clear_pad: cleared the unused superblock words on $1 (checksum now $(printf %08x "$s"))"
+}
+
 clean_log() { tr -d '\r' < "$1" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g'; }
 
 case "$LAYOUT" in luks) WANT_TYPE=crypt ;; lvm) WANT_TYPE=lvm ;; md) WANT_TYPE=raid1 ;; esac
@@ -411,6 +435,8 @@ for fw in bios uefi; do
 		{ uname -r; mdadm --version 2>&1; sudo mdadm --examine "${dl}p4" "${dl}p5"; sudo sfdisk -d "$dl"; } > "$OUT/md-examine-$fw.txt" 2>&1 || true
 		sudo udevadm settle 2>/dev/null || true
 		sudo mdadm --stop --scan >/dev/null 2>&1 || true # udev may have assembled the copy's array on the host
+		md_clear_pad "${dl}p4"; md_clear_pad "${dl}p5"
+		{ sudo mdadm --examine "${dl}p4" "${dl}p5"; } >> "$OUT/md-examine-$fw.txt" 2>&1 || true
 		sudo losetup -d "$dl"
 		cat "$OUT/md-examine-$fw.txt"
 	fi
