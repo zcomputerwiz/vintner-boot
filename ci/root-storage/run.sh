@@ -49,19 +49,21 @@ record() { # row PASS|FAIL evidence
 	[ "$2" = PASS ] || FAILS=$((FAILS + 1))
 }
 
-# umount_retry TARGET: a mount can stay busy for a moment after its last user has gone, so
-# it is tried a few times; when it stays busy, what is mounted under the lane's root and who
-# has it open is printed (the log is the only evidence a CI runner leaves) and it is detached lazily.
+# umount_retry TARGET: unmounts TARGET and everything mounted under it (-R: on a CI runner the chroot's
+# /sys has efivarfs mounted on it, and a plain umount of /sys is then busy for good). A mount can also
+# stay busy for a moment after its last user has gone, so it is tried a few times; when it stays busy,
+# what is mounted under the lane's root and who has it open is printed (the log is the only evidence a
+# CI runner leaves) and it is detached lazily.
 umount_retry() {
 	local t=$1
 	for _ in 1 2 3 4 5 6; do
-		sudo umount "$t" 2>/dev/null && return 0
+		sudo umount -R "$t" 2>/dev/null && return 0
 		sleep 2
 	done
 	echo "umount: $t is still busy after 12 seconds" >&2
 	findmnt -R "$MNT" >&2 || true
 	sudo lsof +D "$t" 2>/dev/null | head -n 20 >&2 || true
-	sudo umount -l "$t"
+	sudo umount -R -l "$t"
 }
 
 unmount_all() {
@@ -319,6 +321,12 @@ sudo rm -rf "$MNT/tmp/ird"
 
 sudo rm -rf "$MNT/root/vintner-core.deb" "$MNT/root/vintner-platform.deb" "$MNT/root/vp"
 unmount_all
+# A disk copied while its array is still running holds a half-written superblock ("does not have a valid
+# v1.2 superblock" in the guest), so the rows would only report a boot that cannot work: stop here instead.
+if [ "$LAYOUT" = md ] && [ -e "$MDDEV" ]; then
+	echo "root-storage: the md array $MDDEV is still active after the teardown; not booting a disk that is still in use" >&2
+	exit 1
+fi
 
 # --- Boot it ----------------------------------------------------------------
 CODE_FD=/usr/share/OVMF/OVMF_CODE_4M.fd
