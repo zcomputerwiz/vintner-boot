@@ -20,6 +20,7 @@ OUT=${OUT:-ci/out/install}
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 MIRROR=${MIRROR:-https://deb.debian.org/debian}
+SUITE=${SUITE:-trixie} # the Debian suite of the target; `testing` is the non-blocking lane (architecture §10)
 PKG_DIR=${VINTNER_DEBS:-ci/out/vintner-debs}
 DISK=$OUT/disk.raw
 MNT=$OUT/mnt
@@ -86,12 +87,22 @@ ROOT_UUID=$(sudo blkid -s UUID -o value "${LOOP}p4")
 # --- The Debian root --------------------------------------------------------
 mkdir -p "$MNT"
 sudo mount "${LOOP}p4" "$MNT"
-echo "=== debootstrap Debian 13 ==="
+echo "=== debootstrap Debian ($SUITE) ==="
+# On Debian 13 the kernel installs with the base. On testing, debootstrap resolves the kernel's
+# initramfs dependency to dracut, which conflicts with initramfs-tools (the product's initramfs
+# generator, and what Debian's own installer uses), so the kernel is installed after it.
+KERNEL_IN_BASE=,linux-image-cloud-amd64
+[ "$SUITE" = trixie ] || KERNEL_IN_BASE=
 sudo debootstrap --variant=minbase \
-	--include=systemd-sysv,udev,dbus,kmod,initramfs-tools,linux-image-cloud-amd64,e2fsprogs,grub-common,ca-certificates \
-	trixie "$MNT" "$MIRROR" > "$OUT/debootstrap.log" 2>&1 || { tail -n 30 "$OUT/debootstrap.log" >&2; exit 1; }
+	--include="systemd-sysv,udev,dbus,kmod,initramfs-tools${KERNEL_IN_BASE},e2fsprogs,grub-common,ca-certificates" \
+	"$SUITE" "$MNT" "$MIRROR" > "$OUT/debootstrap.log" 2>&1 || { tail -n 30 "$OUT/debootstrap.log" >&2; exit 1; }
+if [ "$SUITE" != trixie ]; then
+	sudo chroot "$MNT" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends linux-image-cloud-amd64 >> "$OUT/debootstrap.log" 2>&1 \
+		|| { tail -n 30 "$OUT/debootstrap.log" >&2; exit 1; }
+fi
 
-sudo chroot "$MNT" systemd-machine-id-setup >/dev/null
+# Newer systemd can need syscalls an older host kernel lacks (WSL): then the ID is written directly.
+sudo chroot "$MNT" systemd-machine-id-setup >/dev/null 2>&1 || tr -d - < /proc/sys/kernel/random/uuid | sudo tee "$MNT/etc/machine-id" >/dev/null
 echo "UUID=$ROOT_UUID / ext4 errors=remount-ro 0 1" | sudo tee "$MNT/etc/fstab" >/dev/null
 sudo mkdir -p "$MNT/etc/kernel"
 echo "console=ttyS0,115200" | sudo tee "$MNT/etc/kernel/cmdline" >/dev/null

@@ -1,0 +1,78 @@
+name: QEMU boot tests, Debian testing
+
+# The non-blocking lane of architecture §10: the product path (ci/install/run.sh) on
+# Debian testing (currently forky), to catch upcoming Debian changes early. A failure here
+# does not fail the workflow (continue-on-error); read its log. Debian 13 is the blocking
+# lane (qemu-tests.yml). It runs on pushes to main, weekly, and on request, not on every
+# pull request.
+
+on:
+  push:
+    branches: [ "main" ]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+jobs:
+  install-testing:
+    needs: build-debs
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Download the vintner packages
+        uses: actions/download-artifact@v4
+        with:
+          name: vintner-debs
+          path: ci/out/vintner-debs
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf mtools fdisk e2fsprogs kmod cpio xz-utils \
+            python3-pefile python3-virt-firmware sbsigntool cloud-image-utils binutils systemd-boot-efi systemd-ukify \
+            debootstrap debian-archive-keyring dosfstools
+
+      - name: Enable KVM for GitHub-hosted runners
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run install on Debian testing
+        env:
+          VINTNER_DEBS: ${{ github.workspace }}/ci/out/vintner-debs
+          SUITE: testing
+          OUT: ci/out/install-testing
+        run: ci/install/run.sh
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: install-testing
+          path: |
+            ci/out/install-testing/*.log
+            ci/out/install-testing/*.tsv
+            ci/out/install-testing/*.txt
+          retention-days: 7
+
+  build-debs:
+    # The same packages as qemu-tests.yml: built on trixie, installed into the testing target.
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - name: Install packaging tools
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates git build-essential debhelper dpkg-dev golang-go curl xz-utils cpio kmod binutils grub-pc-bin systemd-boot-efi
+      - uses: actions/checkout@v7
+      - name: Build binary packages
+        run: dpkg-buildpackage -us -uc -b
+      - name: Keep the packages
+        run: mkdir -p vintner-debs && cp ../*.deb vintner-debs/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vintner-debs
+          path: vintner-debs/*.deb
+          retention-days: 3
