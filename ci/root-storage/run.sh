@@ -379,8 +379,19 @@ clean_log() { tr -d '\r' < "$1" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g'; }
 case "$LAYOUT" in luks) WANT_TYPE=crypt ;; lvm) WANT_TYPE=lvm ;; md) WANT_TYPE=raid1 ;; esac
 
 for fw in bios uefi; do
+	sync
 	echo "=== booting $fw ==="
 	cp --sparse=always "$DISK" "$OUT/disk-$fw.raw"
+	if [ "$LAYOUT" = md ]; then
+		# What the members of the copy the guest boots look like on the host, for the log: a guest
+		# that cannot import them says only "does not have a valid v1.2 superblock".
+		dl=$(sudo losetup -P -f --show "$OUT/disk-$fw.raw")
+		{ uname -r; mdadm --version 2>&1; sudo mdadm --examine "${dl}p4" "${dl}p5"; sudo sfdisk -d "$dl"; } > "$OUT/md-examine-$fw.txt" 2>&1 || true
+		sudo udevadm settle 2>/dev/null || true
+		sudo mdadm --stop --scan >/dev/null 2>&1 || true # udev may have assembled the copy's array on the host
+		sudo losetup -d "$dl"
+		cat "$OUT/md-examine-$fw.txt"
+	fi
 	[ "$fw" = uefi ] && cp "$VARS_TEMPLATE" "$OUT/vars-$fw.fd"
 	for phase in a b; do
 		boot "$fw" "$phase"
