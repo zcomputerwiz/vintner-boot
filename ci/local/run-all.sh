@@ -14,6 +14,9 @@
 #                  (detached) first; the working tree must be clean
 #   --timeout MIN  limit per job, in minutes (default 120)
 #   --keep-out     keep each job's earlier output instead of deleting it first
+#   --keep-images  keep a passing job's disk images (by default they are deleted,
+#                  as a passing job needs only its logs and results; a failing
+#                  job always keeps them for diagnosis)
 #   --jobs N       run N jobs at a time (default 2); each extra slot runs in its
 #                  own worktree, ci/out/local/ws<N>, and needs about 2 GiB of RAM
 #   --list         print the jobs and exit
@@ -42,13 +45,14 @@ trap 'rm -f "$VINTNER_RUNALL_COPY"' EXIT
 usage() { sed -n '/^# Usage:/,/^#$/p' "$VINTNER_RUNALL_COPY" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { echo "run-all: $*" >&2; exit 1; }
 
-REF="" TIMEOUT_MIN=120 KEEP_OUT=no LIST=no JOBS=2
+REF="" TIMEOUT_MIN=120 KEEP_OUT=no KEEP_IMAGES=no LIST=no JOBS=2
 SELECT=()
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--ref) [ $# -ge 2 ] || usage; REF=$2; shift 2 ;;
 		--timeout) [ $# -ge 2 ] || usage; TIMEOUT_MIN=$2; shift 2 ;;
 		--keep-out) KEEP_OUT=yes; shift ;;
+		--keep-images) KEEP_IMAGES=yes; shift ;;
 		--jobs) [ $# -ge 2 ] || usage; JOBS=$2; shift 2 ;;
 		--list) LIST=yes; shift ;;
 		-h | --help) usage ;;
@@ -249,6 +253,10 @@ finish_job() { # SLOT JOBINDEX STATUS SECONDS [NOTE]
 	printf '%s\t%s\t%s\t%s\n' "${NAMES[$i]}" "$status" "$secs" "$REPO/$RUN_DIR/${NAMES[$i]}.log" >> "$SUMMARY"
 	printf '[%d/%d] %-18s %s (%s)%s\n' "$done_n" "${#RUN[@]}" "${NAMES[$i]}" "$status" "$(fmt_time "$secs")" "${note:+ $note}"
 	[ "$status" = PASS ] || failed+=("${NAMES[$i]}")
+	if [ "$status" = PASS ] && [ "$KEEP_IMAGES" = no ] && [ -n "${OUTS[$i]}" ]; then
+		# Disk images are 6 GiB each and a passing job needs none of them again.
+		find "${ROOTS[$k]}/${OUTS[$i]}" -type f \( -name '*.raw' -o -name '*.img' -o -name '*.qcow2' \) -delete 2>/dev/null || true
+	fi
 	SPID[$k]=""
 }
 

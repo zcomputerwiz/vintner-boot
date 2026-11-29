@@ -188,7 +188,9 @@ While WSL2 is enabled, VirtualBox runs its VMs on the Windows Hypervisor Platfor
 ## Disk space
 
 - **Each QEMU suite leaves 10 to 30 GiB** of disk images under `ci/out/`. `ci/out/` is ignored by git.
-- **Delete a suite's results** with `rm -rf ci/out/<suite>`. Keep `ci/out/cache/` and `ci/out/debs/` to avoid downloading them again.
+- **`ci/local/run-all.sh` deletes the disk images of every job that passes**, since a passing job needs only its logs and results. A failing job keeps its images for diagnosis. `--keep-images` keeps them all.
+- **`ci/local/clean-images.sh` deletes the rest**: images left by failed jobs, by suites run by hand and by older runs. `--dry-run` lists them and the space they hold; `--older-than DAYS` leaves recent ones. It keeps logs, results, `ci/out/cache/` and `ci/out/debs/`, and refuses to run while a QEMU is running or anything is mounted under `ci/out/`. Run it after you have read a failed job's logs.
+- **Delete a whole suite's results** with `rm -rf ci/out/<suite>`. Keep `ci/out/cache/` and `ci/out/debs/` to avoid downloading them again.
 - **WSL's virtual disk grows but does not shrink** on its own. After a large cleanup, run `wsl --manage Debian --set-sparse true` in PowerShell so freed space returns to Windows.
 
 ## Troubleshooting
