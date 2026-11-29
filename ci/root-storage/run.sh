@@ -214,28 +214,6 @@ case "$LAYOUT" in
 		sudo mkdir -p "$MNT/etc/mdadm"
 		sudo mdadm --detail --scan "$MDDEV" | sudo tee "$MNT/etc/mdadm/mdadm.conf" >/dev/null
 		echo "UUID=$INNER_UUID / ext4 errors=remount-ro 0 1" | sudo tee "$MNT/etc/fstab" >/dev/null
-		# Diagnostic: what the guest reads from its md members, printed to the console before the root is
-		# looked for (a guest that rejects them says only "does not have a valid v1.2 superblock").
-		sudo mkdir -p "$MNT/etc/initramfs-tools/scripts/local-premount" "$MNT/etc/initramfs-tools/hooks"
-		sudo tee "$MNT/etc/initramfs-tools/scripts/local-premount/vbmd-dump" >/dev/null <<'EOS'
-#!/bin/sh
-case $1 in prereqs) echo; exit 0 ;; esac
-for d in /dev/vda4 /dev/vda5; do
-	echo "VBMD $d: size $(cat /sys/class/block/${d#/dev/}/size) sectors"
-	dd if="$d" bs=512 skip=8 count=1 2>/dev/null | od -A d -t x1 -N 256
-	mdadm --examine "$d" 2>&1
-done
-cat /proc/mdstat
-EOS
-		sudo chmod 0755 "$MNT/etc/initramfs-tools/scripts/local-premount/vbmd-dump"
-		sudo tee "$MNT/etc/initramfs-tools/hooks/vbmd-dump" >/dev/null <<'EOS'
-#!/bin/sh
-case $1 in prereqs) echo; exit 0 ;; esac
-. /usr/share/initramfs-tools/hook-functions
-copy_exec /usr/bin/od /bin
-copy_exec /bin/dd /bin
-EOS
-		sudo chmod 0755 "$MNT/etc/initramfs-tools/hooks/vbmd-dump"
 		;;
 esac
 
