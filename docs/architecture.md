@@ -256,7 +256,7 @@ v1 rule: the manifest records a module-tree identity for each image (the SHA-256
 Matrix axes:
 
 - Firmware: OVMF UEFI without Secure Boot, OVMF UEFI with Secure Boot, SeaBIOS legacy BIOS. Secure Boot variable stores: `db` with only the Microsoft UEFI CA 2011, only the 2023 CA, both, and a project test key; SBAT and DBX revocation levels current and one step ahead. Test keys are enrolled into OVMF variable stores with `virt-fw-vars` (`python3-virt-firmware`).
-- Distribution: Debian 13 is the blocking lane; Debian testing (currently forky) runs as a non-blocking lane to catch upcoming changes early.
+- Distribution: Debian 13 is the blocking lane; Debian testing (currently forky) runs as a non-blocking lane to catch upcoming changes early: `.github/workflows/qemu-testing.yml` runs the product path (`ci/install/run.sh`, `SUITE=testing`) on pushes to main, weekly and on request, with `continue-on-error`. Only that row runs there; the other rows stay on Debian 13.
 - Storage: GPT ESP + BIOS Boot Partition + boot storage, MBR BIOS (if supported), existing small Windows ESP (100–300 MiB) plus a new boot storage partition, single disk and two disks.
 - Root: ext4/plain first; LUKS, LVM, Btrfs and Secure Boot combinations behind distinct tested features. BIOS trial state must keep working on a LUKS, LVM or Btrfs root because `grubenv` never lives there.
 - Kernel lifecycle: new ABI install, same ABI initramfs rebuild, same-ABI Debian revision, old kernel removal, `apt autoremove` with retained images, DKMS rebuild (module-tree identity changes), APT interrupted mid-transaction, disk full.

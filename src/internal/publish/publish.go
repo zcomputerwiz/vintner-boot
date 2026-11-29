@@ -63,10 +63,33 @@ type Clock interface {
 
 type RealPackageQuery struct{}
 
+// kernelOwnerPaths lists the paths to ask dpkg about for the kernel at vmlinuzPath: the path
+// itself, then /usr/lib/modules/<abi>/vmlinuz. Debian 13 ships /boot/vmlinuz-<abi> in the kernel
+// package; Debian testing ships the image under /usr/lib/modules and makes the /boot copy when
+// the package is installed, so dpkg does not own the /boot path.
+func kernelOwnerPaths(vmlinuzPath string) []string {
+	paths := []string{vmlinuzPath}
+	if abi, ok := strings.CutPrefix(filepath.Base(vmlinuzPath), "vmlinuz-"); ok && abi != "" {
+		paths = append(paths, filepath.Join("/usr/lib/modules", abi, "vmlinuz"))
+	}
+	return paths
+}
+
 func (RealPackageQuery) PackageAndVersion(vmlinuzPath string) (string, string, error) {
-	out, err := exec.Command("dpkg-query", "-S", vmlinuzPath).Output()
-	if err != nil {
-		return "", "", fmt.Errorf("dpkg-query -S %s: %w", vmlinuzPath, err)
+	var out []byte
+	var firstErr error
+	for _, p := range kernelOwnerPaths(vmlinuzPath) {
+		o, err := exec.Command("dpkg-query", "-S", p).Output()
+		if err == nil {
+			out, firstErr = o, nil
+			break
+		}
+		if firstErr == nil {
+			firstErr = fmt.Errorf("dpkg-query -S %s: %w", p, err)
+		}
+	}
+	if firstErr != nil {
+		return "", "", firstErr
 	}
 
 	line := strings.TrimSpace(string(out))

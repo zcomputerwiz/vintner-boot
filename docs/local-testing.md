@@ -121,6 +121,7 @@ How it works:
 - `--jobs N` runs N jobs at once (default 2). Slot 1 is the clone itself; each further slot is a git worktree of the same commit under `ci/out/local/ws<N>` with its own copy of the image cache, because the suites share `recovery/out`, `ci/out/Packages` and loop devices. Each running suite needs about 2 GiB of RAM and two CPUs; `--jobs 1` gives the old one-at-a-time behaviour.
 - Each job has a time limit (`--timeout`, default 120 minutes). A job that runs over is stopped and marked TIMEOUT, and any loop devices and mounts it left under `ci/out/` or `recovery/out/` are released. Ctrl-C does the same for the running job.
 - Logs and `summary.tsv` go to `ci/out/local/run-all/<time>/`.
+- The Debian testing lane (`qemu-testing.yml`, non-blocking in CI, architecture §10) is not part of the gate, so a change in Debian testing cannot fail it. Run it by hand with `SUITE=testing OUT=ci/out/install-testing ci/install/run.sh`; it needs the `.deb` files in `VINTNER_DEBS` like the `install` job.
 
 ### QEMU suites one at a time
 
