@@ -49,19 +49,21 @@ record() { # row PASS|FAIL evidence
 	[ "$2" = PASS ] || FAILS=$((FAILS + 1))
 }
 
-# umount_retry TARGET: a mount can stay busy for a moment after its last user has gone, so
-# it is tried a few times; when it stays busy, what is mounted under the lane's root and who
-# has it open is printed (the log is the only evidence a CI runner leaves) and it is detached lazily.
+# umount_retry TARGET: unmounts TARGET and everything mounted under it (-R: on a CI runner the chroot's
+# /sys has efivarfs mounted on it, and a plain umount of /sys is then busy for good). A mount can also
+# stay busy for a moment after its last user has gone, so it is tried a few times; when it stays busy,
+# what is mounted under the lane's root and who has it open is printed (the log is the only evidence a
+# CI runner leaves) and it is detached lazily.
 umount_retry() {
 	local t=$1
 	for _ in 1 2 3 4 5 6; do
-		sudo umount "$t" 2>/dev/null && return 0
+		sudo umount -R "$t" 2>/dev/null && return 0
 		sleep 2
 	done
 	echo "umount: $t is still busy after 12 seconds" >&2
 	findmnt -R "$MNT" >&2 || true
 	sudo lsof +D "$t" 2>/dev/null | head -n 20 >&2 || true
-	sudo umount -l "$t"
+	sudo umount -R -l "$t"
 }
 
 unmount_all() {
@@ -212,6 +214,28 @@ case "$LAYOUT" in
 		sudo mkdir -p "$MNT/etc/mdadm"
 		sudo mdadm --detail --scan "$MDDEV" | sudo tee "$MNT/etc/mdadm/mdadm.conf" >/dev/null
 		echo "UUID=$INNER_UUID / ext4 errors=remount-ro 0 1" | sudo tee "$MNT/etc/fstab" >/dev/null
+		# Diagnostic: what the guest reads from its md members, printed to the console before the root is
+		# looked for (a guest that rejects them says only "does not have a valid v1.2 superblock").
+		sudo mkdir -p "$MNT/etc/initramfs-tools/scripts/local-premount" "$MNT/etc/initramfs-tools/hooks"
+		sudo tee "$MNT/etc/initramfs-tools/scripts/local-premount/vbmd-dump" >/dev/null <<'EOS'
+#!/bin/sh
+case $1 in prereqs) echo; exit 0 ;; esac
+for d in /dev/vda4 /dev/vda5; do
+	echo "VBMD $d: size $(cat /sys/class/block/${d#/dev/}/size) sectors"
+	dd if="$d" bs=512 skip=8 count=1 2>/dev/null | od -A d -t x1 -N 256
+	mdadm --examine "$d" 2>&1
+done
+cat /proc/mdstat
+EOS
+		sudo chmod 0755 "$MNT/etc/initramfs-tools/scripts/local-premount/vbmd-dump"
+		sudo tee "$MNT/etc/initramfs-tools/hooks/vbmd-dump" >/dev/null <<'EOS'
+#!/bin/sh
+case $1 in prereqs) echo; exit 0 ;; esac
+. /usr/share/initramfs-tools/hook-functions
+copy_exec /usr/bin/od /bin
+copy_exec /bin/dd /bin
+EOS
+		sudo chmod 0755 "$MNT/etc/initramfs-tools/hooks/vbmd-dump"
 		;;
 esac
 
@@ -233,6 +257,7 @@ src=$(findmnt -no SOURCE /)
 echo "ROOT_SOURCE: $src"
 echo "ROOT_TYPE: $(lsblk -no TYPE "$src" 2>/dev/null | head -n 1)"
 echo "BLESS_ACTIVE: $(systemctl is-active vintner-bless.service)"
+echo "MACHINE_ID_REPORTS: $(journalctl -b -u vintner-bless.service 2>/dev/null | grep -c 'machine ID mismatch' || true)"
 if [ ! -e /var/lib/vintner-rs-phase ]; then
 	echo "PHASE: a"
 	touch /var/lib/vintner-rs-phase
@@ -318,6 +343,12 @@ sudo rm -rf "$MNT/tmp/ird"
 
 sudo rm -rf "$MNT/root/vintner-core.deb" "$MNT/root/vintner-platform.deb" "$MNT/root/vp"
 unmount_all
+# A disk copied while its array is still running holds a half-written superblock ("does not have a valid
+# v1.2 superblock" in the guest), so the rows would only report a boot that cannot work: stop here instead.
+if [ "$LAYOUT" = md ] && [ -e "$MDDEV" ]; then
+	echo "root-storage: the md array $MDDEV is still active after the teardown; not booting a disk that is still in use" >&2
+	exit 1
+fi
 
 # --- Boot it ----------------------------------------------------------------
 CODE_FD=/usr/share/OVMF/OVMF_CODE_4M.fd
@@ -365,13 +396,50 @@ states() {
 	echo "$out"
 }
 
+# The md members as a runner's mdadm writes them: Ubuntu's mdadm 4.3 sets a non-zero value in the
+# superblock's unused words (offset 224, 512 in the CI log) and the guest's Debian 6.12 kernel then
+# answers "does not have a valid v1.2 superblock" for a superblock whose checksum is correct.
+# Clear those words and fix the checksum, the way mdadm 4.4 leaves them. The array must be stopped.
+md_clear_pad() { # device
+	local w i s c
+	read -r -a w < <(sudo dd if="$1" bs=512 skip=8 count=1 2>/dev/null | od -A n -t u4 -v | tr -s '\n ' '  ') || true # no final newline: read says so
+	[ "${#w[@]}" -eq 128 ] || { echo "md_clear_pad: cannot read $1" >&2; return 1; }
+	c=0
+	for i in 56 57 58 59 60 61 62 63; do [ "${w[i]}" -eq 0 ] || c=1; w[i]=0; done
+	[ "$c" -eq 1 ] || return 0
+	w[54]=0
+	s=0
+	for i in "${!w[@]}"; do s=$((s + w[i])); done
+	s=$(( (s & 0xffffffff) + (s >> 32) ))
+	s=$(( s & 0xffffffff ))
+	for i in 0 1 2 3; do
+		printf '%b' "\\0$(printf %03o $(( (s >> (8 * i)) & 255 )))" |
+			sudo dd of="$1" bs=1 seek=$((8 * 512 + 216 + i)) conv=notrunc 2>/dev/null
+	done
+	sudo dd if=/dev/zero of="$1" bs=1 seek=$((8 * 512 + 224)) count=32 conv=notrunc 2>/dev/null
+	echo "md_clear_pad: cleared the unused superblock words on $1 (checksum now $(printf %08x "$s"))"
+}
+
 clean_log() { tr -d '\r' < "$1" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g'; }
 
 case "$LAYOUT" in luks) WANT_TYPE=crypt ;; lvm) WANT_TYPE=lvm ;; md) WANT_TYPE=raid1 ;; esac
 
 for fw in bios uefi; do
+	sync
 	echo "=== booting $fw ==="
 	cp --sparse=always "$DISK" "$OUT/disk-$fw.raw"
+	if [ "$LAYOUT" = md ]; then
+		# What the members of the copy the guest boots look like on the host, for the log: a guest
+		# that cannot import them says only "does not have a valid v1.2 superblock".
+		dl=$(sudo losetup -P -f --show "$OUT/disk-$fw.raw")
+		{ uname -r; mdadm --version 2>&1; sudo mdadm --examine "${dl}p4" "${dl}p5"; sudo sfdisk -d "$dl"; } > "$OUT/md-examine-$fw.txt" 2>&1 || true
+		sudo udevadm settle 2>/dev/null || true
+		sudo mdadm --stop --scan >/dev/null 2>&1 || true # udev may have assembled the copy's array on the host
+		md_clear_pad "${dl}p4"; md_clear_pad "${dl}p5"
+		{ sudo mdadm --examine "${dl}p4" "${dl}p5"; } >> "$OUT/md-examine-$fw.txt" 2>&1 || true
+		sudo losetup -d "$dl"
+		cat "$OUT/md-examine-$fw.txt"
+	fi
 	[ "$fw" = uefi ] && cp "$VARS_TEMPLATE" "$OUT/vars-$fw.fd"
 	for phase in a b; do
 		boot "$fw" "$phase"
@@ -421,6 +489,9 @@ for fw in bios uefi; do
 		else
 			record "R-$fw-$phase-blessed" FAIL "vintner-bless.service was not active; see boot-$fw-$phase.log"
 		fi
+		# T12: the booted root is the one the manifest was installed for, so bless reports no machine ID mismatch.
+		mid=$(sed -n 's/^MACHINE_ID_REPORTS: \(.*\)$/\1/p' <<<"$clean" | head -n 1 || true)
+		if [ "$mid" = 0 ]; then record "R-$fw-$phase-machine-id" PASS "bless reported no machine ID mismatch"; else record "R-$fw-$phase-machine-id" FAIL "reports '${mid:-none}'; see boot-$fw-$phase.log"; fi
 	done
 done
 
