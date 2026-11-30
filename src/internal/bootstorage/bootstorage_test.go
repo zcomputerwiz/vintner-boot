@@ -140,3 +140,13 @@ func TestMountReadOnlyBindsAnExistingReadWriteMount(t *testing.T) {
 		t.Errorf("no mount to bind: err %v after %d calls, want EBUSY after %d", err, len(calls), mountTries)
 	}
 }
+
+// A reader that holds boot storage for more than ten seconds on a loaded
+// machine must not make the bless at boot give up (WineExplorer test image: a
+// status read overlapping vintner-bless.service left a generation unblessed
+// after the former five-second wait).
+func TestMountWaitsAMinute(t *testing.T) {
+	if got := time.Duration(mountTries) * mountWait; got < time.Minute {
+		t.Errorf("a busy mount is retried for %v, want at least a minute", got)
+	}
+}
