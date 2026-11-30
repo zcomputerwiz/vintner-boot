@@ -150,3 +150,48 @@ func TestMountWaitsAMinute(t *testing.T) {
 		t.Errorf("a busy mount is retried for %v, want at least a minute", got)
 	}
 }
+
+// A vintner command that mounts boot storage does it in a private mount
+// namespace, so a killed command cannot leave the mount behind (the next mount
+// of the same device would fail with EBUSY for good).
+func TestMountIsolatesTheMountNamespaceFirst(t *testing.T) {
+	oldU, oldM, oldO := unshareFn, mountFn, isolated
+	defer func() { unshareFn, mountFn, isolated = oldU, oldM, oldO }()
+	var order []string
+	unshareFn = func(flags int) error {
+		if flags != syscall.CLONE_NEWNS {
+			t.Errorf("unshare flags = %#x, want CLONE_NEWNS", flags)
+		}
+		order = append(order, "unshare")
+		return nil
+	}
+	mountFn = func(string, string, string, uintptr, string) error { order = append(order, "mount"); return nil }
+	isolated = false
+	if err := os.MkdirAll(MountPoint, 0o700); err != nil {
+		t.Skipf("cannot create %s: %v", MountPoint, err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := Mount("/dev/x", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(order) != 3 || order[0] != "unshare" || order[1] != "mount" || order[2] != "mount" {
+		t.Errorf("calls = %v, want one unshare, then the mounts", order)
+	}
+}
+
+// Without the privilege to unshare, the mount is made in the current namespace.
+func TestMountWithoutNamespacePrivilege(t *testing.T) {
+	oldU, oldM, oldO := unshareFn, mountFn, isolated
+	defer func() { unshareFn, mountFn, isolated = oldU, oldM, oldO }()
+	unshareFn = func(int) error { return syscall.EPERM }
+	mounted := false
+	mountFn = func(string, string, string, uintptr, string) error { mounted = true; return nil }
+	isolated = false
+	if err := os.MkdirAll(MountPoint, 0o700); err != nil {
+		t.Skipf("cannot create %s: %v", MountPoint, err)
+	}
+	if _, err := Mount("/dev/x", true); err != nil || !mounted {
+		t.Errorf("Mount = %v, mounted %v", err, mounted)
+	}
+}

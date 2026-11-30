@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,6 +36,7 @@ func Mount(dev string, rw bool) (func() error, error) {
 	if err := os.MkdirAll(MountPoint, 0o700); err != nil {
 		return nil, err
 	}
+	isolate()
 	flags := uintptr(syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC)
 	if !rw {
 		flags |= syscall.MS_RDONLY
@@ -66,6 +68,7 @@ func ESPDevice(partuuid string) (string, error) {
 // MountESP mounts the ESP read-only at ESPMountPoint and returns a function
 // that unmounts it. vintner never writes the ESP through this path.
 func MountESP(dev string) (func() error, error) {
+	isolate()
 	if err := os.MkdirAll(ESPMountPoint, 0o700); err != nil {
 		return nil, err
 	}
@@ -80,6 +83,7 @@ func MountESP(dev string) (func() error, error) {
 // command that edits loader.conf (vintner menu-timeout), and returns a function
 // that unmounts it.
 func MountESPWritable(dev string) (func() error, error) {
+	isolate()
 	if err := os.MkdirAll(ESPMountPoint, 0o700); err != nil {
 		return nil, err
 	}
@@ -222,4 +226,32 @@ func devNumber(dev string) (string, error) {
 	major := (rdev>>8)&0xfff | (rdev>>32)&^uint64(0xfff)
 	minor := rdev&0xff | (rdev>>12)&^uint64(0xff)
 	return fmt.Sprintf("%d:%d", major, minor), nil
+}
+
+// Test seams for isolate.
+var (
+	unshareFn = syscall.Unshare
+	isolated  bool
+)
+
+// isolate moves the calling thread into a private mount namespace the first
+// time a vintner command mounts boot storage or the ESP, and keeps the goroutine
+// on that thread for the rest of the process. The mounts then live only as long
+// as the process: when it is killed, the kernel drops the namespace and the
+// mounts with it, so a killed vintner status cannot leave /run/vintner/boot
+// mounted and make every later mount of it fail with EBUSY. Child processes
+// (ukify) are started from this thread and see the mounts. The services also set
+// PrivateMounts=yes; this covers a command run from a shell or another process.
+// If the namespace cannot be made (not root), the mounts are made as before.
+func isolate() {
+	if !isolated {
+		isolated = true
+		runtime.LockOSThread()
+		if err := unshareFn(syscall.CLONE_NEWNS); err != nil {
+			runtime.UnlockOSThread()
+			return
+		}
+		// Keep our mounts from propagating out, and the rest from changing our view.
+		_ = syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, "")
+	}
 }
