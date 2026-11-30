@@ -1054,6 +1054,28 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 	}
 	freeBytes, err := diskChecker.FreeBytes(bootStorageDir)
 	if err == nil && totalRequired > freeBytes {
+		// Garbage collection runs after the new generation is recorded, so a store
+		// that holds Retain images plus the running one can never make room for
+		// the next publish: the generation that would be removed anyway is still
+		// there. Remove now what a collection would remove (the running generation
+		// never goes), then check again. Never more than the later collection
+		// removes, so a publish that still fails leaves what a collection leaves.
+		_, gone, _ := state.Keep(m)
+		var early []int
+		for _, g := range gone {
+			if g != running {
+				early = append(early, g)
+			}
+		}
+		if len(early) > 0 {
+			fmt.Fprintf(stderr, "vintner publish: boot storage is short of room: removing generation(s) %v, which garbage collection would remove after this publish\n", early)
+			if err := removeGenerations(stdout, m, stateDir, bootStorageDir, early); err != nil {
+				return nil, err
+			}
+			freeBytes, err = diskChecker.FreeBytes(bootStorageDir)
+		}
+	}
+	if err == nil && totalRequired > freeBytes {
 		return nil, fmt.Errorf("insufficient room on boot storage: required %d, free %d", totalRequired, freeBytes)
 	}
 
@@ -1392,84 +1414,8 @@ func finishPublish(stdout, stderr io.Writer, m *manifest.Manifest, stateDir, boo
 		fmt.Fprintln(stderr, "vintner publish: image budget exceeded")
 	}
 
-	isBIOS := (m.Firmware == "bios" || m.Firmware == "both")
-	isUEFI := (m.Firmware == "uefi" || m.Firmware == "both")
-	grubenvPath := filepath.Join(bootStorageDir, "grub", "grubenv")
-
-	// Each step leaves boot storage consistent if the power fails after it, and
-	// a later publish repeats the whole removal: the record goes last, so an
-	// interrupted removal is still a removal candidate.
-	for _, remGen := range remove {
-		// 1. on BIOS, remove from VINTNER_ORDER and unset the counter in one grubenv write
-		if isBIOS {
-			env, err := grubenv.Read(grubenvPath)
-			if err != nil {
-				return nil, fmt.Errorf("gc generation %d: read grubenv: %w", remGen, err)
-			}
-			order, _ := env.Get("VINTNER_ORDER")
-			var newFields []string
-			remStr := strconv.Itoa(remGen)
-			for _, f := range strings.Fields(order) {
-				if f != remStr {
-					newFields = append(newFields, f)
-				}
-			}
-			env.Set("VINTNER_ORDER", strings.Join(newFields, " "))
-			env.Unset(fmt.Sprintf("VINTNER_T_%d", remGen))
-			if err := grubenv.Write(grubenvPath, env); err != nil {
-				return nil, fmt.Errorf("gc generation %d: write grubenv: %w", remGen, err)
-			}
-			testpoint.Hit("gc-grubenv-written")
-		}
-
-		// 2. remove its BIOS directory and UKIs
-		if isBIOS {
-			biosSlotDir := filepath.Join(bootStorageDir, "vintner", "bios", fmt.Sprintf("os-%d", remGen))
-			if err := os.RemoveAll(biosSlotDir); err != nil {
-				return nil, fmt.Errorf("gc generation %d: remove %s: %w", remGen, biosSlotDir, err)
-			}
-		}
-		if isUEFI {
-			efiDir := filepath.Join(bootStorageDir, "EFI", "Linux")
-			stem := fmt.Sprintf("vintner-os-%d", remGen)
-			// Its variants go with it, found by name rather than by record: a
-			// record interrupted before it listed them must not leave files.
-			dirEntries, err := os.ReadDir(efiDir)
-			if err != nil && !os.IsNotExist(err) {
-				return nil, fmt.Errorf("gc generation %d: read %s: %w", remGen, efiDir, err)
-			}
-			if err == nil {
-				for _, de := range dirEntries {
-					pe, ok := bls.Parse(de.Name())
-					if !ok {
-						continue
-					}
-					vg, _, isVar := bls.IsVintnerVariant(pe.Stem)
-					// Every file of the generation goes, not only one: a torn rename on FAT
-					// can leave two counted names, and both would stay bootable untracked.
-					if pe.Stem == stem || (!pe.Counted && isVar && vg == remGen) {
-						if err := os.Remove(filepath.Join(efiDir, de.Name())); err != nil {
-							return nil, fmt.Errorf("gc generation %d: remove %s: %w", remGen, de.Name(), err)
-						}
-					}
-				}
-			}
-		}
-		syscall.Sync() // vfat: make the removals durable before the record goes
-		testpoint.Hit("gc-files-removed")
-
-		// 3. remove its record (Save)
-		for idx, im := range m.Images {
-			if im.Generation == remGen {
-				m.Images = append(m.Images[:idx], m.Images[idx+1:]...)
-				break
-			}
-		}
-		if err := manifest.Save(stateDir, m); err != nil {
-			return nil, fmt.Errorf("save manifest gc: %w", err)
-		}
-		testpoint.Hit("gc-record-removed")
-		fmt.Fprintf(stdout, "vintner publish: removed generation %d\n", remGen)
+	if err := removeGenerations(stdout, m, stateDir, bootStorageDir, remove); err != nil {
+		return nil, err
 	}
 
 	// 14. Protect kernel packages of retained images.
@@ -1495,3 +1441,88 @@ func finishPublish(stdout, stderr io.Writer, m *manifest.Manifest, stateDir, boo
 // GrubQuote returns s as a GRUB script double-quoted word, for slot.cfg files
 // that other packages write the way the publisher does.
 func GrubQuote(s string) string { return grubQuote(s) }
+
+// removeGenerations deletes the files and records of the generations in remove,
+// the removal garbage collection owns.
+func removeGenerations(stdout io.Writer, m *manifest.Manifest, stateDir, bootStorageDir string, remove []int) error {
+	isBIOS := (m.Firmware == "bios" || m.Firmware == "both")
+	isUEFI := (m.Firmware == "uefi" || m.Firmware == "both")
+	grubenvPath := filepath.Join(bootStorageDir, "grub", "grubenv")
+
+	// Each step leaves boot storage consistent if the power fails after it, and
+	// a later publish repeats the whole removal: the record goes last, so an
+	// interrupted removal is still a removal candidate.
+	for _, remGen := range remove {
+		// 1. on BIOS, remove from VINTNER_ORDER and unset the counter in one grubenv write
+		if isBIOS {
+			env, err := grubenv.Read(grubenvPath)
+			if err != nil {
+				return fmt.Errorf("gc generation %d: read grubenv: %w", remGen, err)
+			}
+			order, _ := env.Get("VINTNER_ORDER")
+			var newFields []string
+			remStr := strconv.Itoa(remGen)
+			for _, f := range strings.Fields(order) {
+				if f != remStr {
+					newFields = append(newFields, f)
+				}
+			}
+			env.Set("VINTNER_ORDER", strings.Join(newFields, " "))
+			env.Unset(fmt.Sprintf("VINTNER_T_%d", remGen))
+			if err := grubenv.Write(grubenvPath, env); err != nil {
+				return fmt.Errorf("gc generation %d: write grubenv: %w", remGen, err)
+			}
+			testpoint.Hit("gc-grubenv-written")
+		}
+
+		// 2. remove its BIOS directory and UKIs
+		if isBIOS {
+			biosSlotDir := filepath.Join(bootStorageDir, "vintner", "bios", fmt.Sprintf("os-%d", remGen))
+			if err := os.RemoveAll(biosSlotDir); err != nil {
+				return fmt.Errorf("gc generation %d: remove %s: %w", remGen, biosSlotDir, err)
+			}
+		}
+		if isUEFI {
+			efiDir := filepath.Join(bootStorageDir, "EFI", "Linux")
+			stem := fmt.Sprintf("vintner-os-%d", remGen)
+			// Its variants go with it, found by name rather than by record: a
+			// record interrupted before it listed them must not leave files.
+			dirEntries, err := os.ReadDir(efiDir)
+			if err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("gc generation %d: read %s: %w", remGen, efiDir, err)
+			}
+			if err == nil {
+				for _, de := range dirEntries {
+					pe, ok := bls.Parse(de.Name())
+					if !ok {
+						continue
+					}
+					vg, _, isVar := bls.IsVintnerVariant(pe.Stem)
+					// Every file of the generation goes, not only one: a torn rename on FAT
+					// can leave two counted names, and both would stay bootable untracked.
+					if pe.Stem == stem || (!pe.Counted && isVar && vg == remGen) {
+						if err := os.Remove(filepath.Join(efiDir, de.Name())); err != nil {
+							return fmt.Errorf("gc generation %d: remove %s: %w", remGen, de.Name(), err)
+						}
+					}
+				}
+			}
+		}
+		syscall.Sync() // vfat: make the removals durable before the record goes
+		testpoint.Hit("gc-files-removed")
+
+		// 3. remove its record (Save)
+		for idx, im := range m.Images {
+			if im.Generation == remGen {
+				m.Images = append(m.Images[:idx], m.Images[idx+1:]...)
+				break
+			}
+		}
+		if err := manifest.Save(stateDir, m); err != nil {
+			return fmt.Errorf("save manifest gc: %w", err)
+		}
+		testpoint.Hit("gc-record-removed")
+		fmt.Fprintf(stdout, "vintner publish: removed generation %d\n", remGen)
+	}
+	return nil
+}
