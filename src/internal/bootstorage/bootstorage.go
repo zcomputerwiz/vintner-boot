@@ -104,9 +104,13 @@ var (
 // is one of vintner's own commands that holds the other mount (vintner status,
 // called by a product early in boot, against publish, from a kernel hook), it
 // holds it for a moment, so the loser retries for a few seconds before it gives
-// up (WO-0010 4.5).
+// up (WO-0010 4.5). A reader can hold the mount for many seconds on a slow or
+// loaded machine: measured on a test image, a status started 4 s before
+// vintner-bless.service held boot storage for over 9 s, and the bless gave up
+// after 5 s with its generation unblessed. bless is a boot service, so it waits
+// up to a minute.
 const (
-	mountTries = 25
+	mountTries = 300
 	mountWait  = 200 * time.Millisecond
 )
 
