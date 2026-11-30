@@ -1459,3 +1459,73 @@ func TestInitialCmdlineIsIgnoredOnceAnImageExists(t *testing.T) {
 		t.Errorf("generation %d got the command line %q, want the newest image's %q", res.Generation, cmdline, m.Images[0].Cmdline)
 	}
 }
+
+// A checker whose free space is small while generation 1's files exist: the
+// space a removal gives back, without a real file system.
+type roomAfterRemovalChecker struct {
+	slotDir string
+}
+
+func (c roomAfterRemovalChecker) FreeBytes(string) (uint64, error) {
+	if _, err := os.Stat(c.slotDir); err == nil {
+		return 10, nil
+	}
+	return 100 << 20, nil
+}
+
+// The room check runs before garbage collection. With Retain generations on
+// boot storage already, the one a collection would remove after this publish
+// is the one that holds the room, so the publish removes it first (WineExplorer
+// test image: four option changes, then no change could ever be published).
+func TestPublishRemovesWhatGCWouldRemoveWhenShortOfRoom(t *testing.T) {
+	rootDir, bootStorageDir, m := setupTestEnv(t, "bios")
+	setupKernelFiles(t, rootDir, "test")
+	for g := 2; g <= 4; g++ {
+		dir := filepath.Join(bootStorageDir, "vintner", "bios", fmt.Sprintf("os-%d", g))
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"vmlinuz", "initrd.img", "slot.cfg"} {
+			data, err := os.ReadFile(filepath.Join(bootStorageDir, "vintner", "bios", "os-1", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), data, 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		img := m.Images[0]
+		img.Generation = g
+		img.BIOS = &manifest.BIOSFiles{Dir: "/vintner/bios/" + filepath.Base(dir), Files: m.Images[0].BIOS.Files}
+		m.Images = append(m.Images, img)
+	}
+	m.NextGeneration = 5
+	stateDir := filepath.Join(bootStorageDir, "vintner", "state")
+	if err := manifest.Save(stateDir, m); err != nil {
+		t.Fatal(err)
+	}
+	slot1 := filepath.Join(bootStorageDir, "vintner", "bios", "os-1")
+
+	var out, errOut strings.Builder
+	_, err := Publish(context.Background(), Options{
+		KernelABI:        "test",
+		BootStorageDir:   bootStorageDir,
+		RootDir:          rootDir,
+		CmdlineContent:   m.Images[0].Cmdline,
+		LockFile:         filepath.Join(bootStorageDir, "publish.lock"),
+		PackageQuery:     mockPackageQuery{pkg: "p", ver: "1"},
+		UKIBuilder:       mockUKIBuilder{},
+		DiskSpaceChecker: roomAfterRemovalChecker{slotDir: slot1},
+		Stdout:           &out,
+		Stderr:           &errOut,
+	})
+	if err != nil {
+		t.Fatalf("publish failed: %v\nstderr: %s", err, errOut.String())
+	}
+	if _, err := os.Stat(slot1); !os.IsNotExist(err) {
+		t.Errorf("generation 1's files should be gone, stat: %v", err)
+	}
+	if !strings.Contains(errOut.String(), "short of room") {
+		t.Errorf("stderr should say why generation 1 went early: %s", errOut.String())
+	}
+}
