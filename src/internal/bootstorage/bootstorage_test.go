@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -182,8 +183,10 @@ func TestMountIsolatesTheMountNamespaceFirst(t *testing.T) {
 
 // Without the privilege to unshare, the mount is made in the current namespace.
 func TestMountWithoutNamespacePrivilege(t *testing.T) {
-	oldU, oldM, oldO := unshareFn, mountFn, isolated
-	defer func() { unshareFn, mountFn, isolated = oldU, oldM, oldO }()
+	oldU, oldM, oldO, oldW := unshareFn, mountFn, isolated, warnOut
+	defer func() { unshareFn, mountFn, isolated, warnOut = oldU, oldM, oldO, oldW }()
+	var warned strings.Builder
+	warnOut = &warned
 	unshareFn = func(int) error { return syscall.EPERM }
 	mounted := false
 	mountFn = func(string, string, string, uintptr, string) error { mounted = true; return nil }
@@ -193,5 +196,8 @@ func TestMountWithoutNamespacePrivilege(t *testing.T) {
 	}
 	if _, err := Mount("/dev/x", true); err != nil || !mounted {
 		t.Errorf("Mount = %v, mounted %v", err, mounted)
+	}
+	if !strings.Contains(warned.String(), "no private mount namespace") {
+		t.Errorf("no warning that the host namespace is used: %q", warned.String())
 	}
 }

@@ -7,6 +7,7 @@ package bootstorage
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"strconv"
@@ -232,6 +233,7 @@ func devNumber(dev string) (string, error) {
 var (
 	unshareFn = syscall.Unshare
 	isolated  bool
+	warnOut   io.Writer = os.Stderr
 )
 
 // isolate moves the calling thread into a private mount namespace the first
@@ -239,8 +241,13 @@ var (
 // on that thread for the rest of the process. The mounts then live only as long
 // as the process: when it is killed, the kernel drops the namespace and the
 // mounts with it, so a killed vintner status cannot leave /run/vintner/boot
-// mounted and make every later mount of it fail with EBUSY. Child processes
-// (ukify) are started from this thread and see the mounts. The services also set
+// mounted and make every later mount of it fail with EBUSY. The namespace
+// belongs to this one OS thread, so everything that needs the mounts must run on
+// the goroutine that called Mount: the mount, the unmount that osExit makes, and
+// the start of child processes (ukify), which fork from the calling thread and
+// inherit its namespace. vintner starts no goroutine of its own, and os/exec
+// forks in the caller's goroutine, so the commands meet this. A new goroutine
+// that touched the mount would see the host's mount table instead. The services also set
 // PrivateMounts=yes; this covers a command run from a shell or another process.
 // If the namespace cannot be made (not root), the mounts are made as before.
 func isolate() {
@@ -249,6 +256,7 @@ func isolate() {
 		runtime.LockOSThread()
 		if err := unshareFn(syscall.CLONE_NEWNS); err != nil {
 			runtime.UnlockOSThread()
+			fmt.Fprintf(warnOut, "vintner: no private mount namespace (%v): mounting in the host namespace, so a killed vintner can leave the mount behind\n", err)
 			return
 		}
 		// Keep our mounts from propagating out, and the rest from changing our view.
