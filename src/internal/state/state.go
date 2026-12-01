@@ -432,10 +432,8 @@ func Keep(m *manifest.Manifest) (keep, remove []int, overBudget bool) {
 			break
 		}
 	}
-	for _, img := range newest { // rule 3
-		if img.State == "TRYING" {
-			kept[img.Generation] = true
-		}
+	if len(newest) > 0 && newest[0].State == "TRYING" { // rule 3
+		kept[newest[0].Generation] = true
 	}
 	overBudget = len(kept) > m.Retain
 	// Rule 4, newest first; FAILED images last, since they go first.

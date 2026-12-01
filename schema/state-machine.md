@@ -48,9 +48,9 @@ Garbage collection runs after a successful publish and never touches recovery im
 
 1. the newest `GOOD` image that is not `stale`;
 2. the newest `GOOD` image whose ABI differs from that of image 1, so that a module tree changed in place under one ABI cannot remove every fallback (architecture §6.1). When no `GOOD` image is fresh, image 1 does not exist, and the ABI of the newest `GOOD` image (stale or not) stands in for it;
-3. every `TRYING` image;
+3. the newest image, when it is `TRYING`: it is the one the loader tries next. An older `TRYING` image that a newer publish superseded has not booted and is not a fallback worth its room: it is an ordinary image under rule 4, and goes once it falls outside the `retain` newest;
 4. further images, newest first, until `retain` images remain.
 
 It also never removes the running image: the generation named by the BIOS loader's `vintner.image=os-<g>` token or by systemd-boot's `LoaderEntrySelected` (a variant counts as its generation). On its last try reconciliation marks it `FAILED` before bless runs, and bless still needs its files and record. It is kept outside the `retain` budget.
 
-`FAILED` images go first, then the oldest. Before removing an image it drops that image's kernel package from the `APT::NeverAutoRemove` list (architecture §6 step 8). If the rules above would keep more than `retain` images, it keeps them all and reports the image budget as exceeded.
+`FAILED` images go first, then the oldest. Before removing an image it drops that image's kernel package from the `APT::NeverAutoRemove` list (architecture §6 step 8). If rules 1 to 3 would keep more than `retain` images, it keeps them all and reports the image budget as exceeded.

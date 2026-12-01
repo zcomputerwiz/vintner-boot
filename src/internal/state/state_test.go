@@ -218,7 +218,7 @@ func TestKeep(t *testing.T) {
 		wantOverBudget bool
 	}{
 		{
-			name:   "ABI rule, stale GOOD, TRYING over budget, removal order",
+			name:   "ABI rule, stale GOOD, a superseded TRYING aged out, removal order",
 			retain: 3,
 			images: []manifest.Image{
 				img(1, "FAILED", "A", false),
@@ -229,8 +229,32 @@ func TestKeep(t *testing.T) {
 				img(6, "TRYING", "B", false),
 				img(7, "TRYING", "B", false),
 			},
-			wantKeep:       []int{4, 5, 6, 7},
-			wantRemove:     []int{1, 2, 3},
+			wantKeep:   []int{4, 5, 7},
+			wantRemove: []int{1, 2, 3, 6},
+		},
+		{
+			// A superseded TRYING image that has not booted is an ordinary image: it
+			// stays while there is room, and goes when it has aged out.
+			name:       "superseded TRYING images age out like any other",
+			retain:     3,
+			images:     []manifest.Image{img(1, "GOOD", "A", false), img(2, "TRYING", "A", false), img(3, "TRYING", "A", false), img(4, "TRYING", "A", false)},
+			wantKeep:   []int{1, 3, 4},
+			wantRemove: []int{2},
+		},
+		{
+			name:     "a superseded TRYING image stays while there is room",
+			retain:   4,
+			images:   []manifest.Image{img(1, "GOOD", "A", false), img(2, "TRYING", "A", false), img(3, "TRYING", "A", false)},
+			wantKeep: []int{1, 2, 3},
+		},
+		{
+			// The newest image is the one the loader is trying now: it is kept even
+			// when it is the only room-taker beyond the retain count.
+			name:           "the newest TRYING image is always kept",
+			retain:         1,
+			images:         []manifest.Image{img(1, "GOOD", "A", false), img(2, "TRYING", "A", false)},
+			wantKeep:       []int{1, 2},
+			wantRemove:     nil,
 			wantOverBudget: true,
 		},
 		{
