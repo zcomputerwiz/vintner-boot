@@ -299,3 +299,58 @@ func TestRenameSync(t *testing.T) {
 		t.Error("renaming a missing path succeeded")
 	}
 }
+
+// The counter of a Type #1 entry is on the .conf file (ADR-0004): the same
+// parsing, finding, re-arming and failing as for a UKI, on another extension, and
+// neither kind sees the other's files.
+func TestConfEntries(t *testing.T) {
+	if e, ok := ParseConf("vintner-os-5+2-1.conf"); !ok || e.Stem != "vintner-os-5" || !e.Counted || e.Left != 2 || e.Done != 1 || e.Ext != ".conf" {
+		t.Errorf("ParseConf = %+v, %v", e, ok)
+	}
+	if e, _ := ParseConf("vintner-os-5+2-1.conf"); e.Name() != "vintner-os-5+2-1.conf" {
+		t.Errorf("Name() = %q", e.Name())
+	}
+	if e, _ := ParseConf("vintner_variant-os-5-safe.conf"); e.Name() != "vintner_variant-os-5-safe.conf" {
+		t.Errorf("uncounted Name() = %q", e.Name())
+	}
+	if _, ok := ParseConf("vintner-os-5.efi"); ok {
+		t.Error("ParseConf accepted a .efi file")
+	}
+	if _, ok := Parse("vintner-os-5.conf"); ok {
+		t.Error("Parse accepted a .conf file")
+	}
+
+	dir := t.TempDir()
+	for _, f := range []string{"vintner-os-5+2-1.conf", "vintner-os-5.efi", "vintner-os-6+3.conf"} {
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := FindConf(dir, "vintner-os-5"); err != nil || got != "vintner-os-5+2-1.conf" {
+		t.Errorf("FindConf = %q, %v", got, err)
+	}
+	if got, err := Find(dir, "vintner-os-5"); err != nil || got != "vintner-os-5.efi" {
+		t.Errorf("Find = %q, %v", got, err)
+	}
+	if err := RearmConf(dir, "vintner-os-5", 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetBadConf(dir, "vintner-os-6"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"vintner-os-5+3-0.conf", "vintner-os-6+0-0.conf", "vintner-os-5.efi"} {
+		if _, err := os.Stat(filepath.Join(dir, want)); err != nil {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
+	// A variant has no counter, so neither kind of entry is ever re-armed or failed.
+	if err := os.WriteFile(filepath.Join(dir, "vintner_variant-os-5-safe.conf"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if RearmConf(dir, "vintner_variant-os-5-safe", 3) == nil || SetBadConf(dir, "vintner_variant-os-5-safe") == nil {
+		t.Error("a variant entry was given a counter")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "vintner_variant-os-5-safe.conf")); err != nil {
+		t.Errorf("the variant entry was renamed: %v", err)
+	}
+}

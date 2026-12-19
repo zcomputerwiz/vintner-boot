@@ -58,7 +58,8 @@
         "entry": {"type": "string", "pattern": "^(vintner-(os-[1-9][0-9]*|recovery-[ab])|vintner_variant-os-[1-9][0-9]*-[a-z][a-z0-9_]{0,23})$"},
         "sha256": {"$ref": "#/$defs/sha256"},
         "size": {"type": "integer", "minimum": 1},
-        "signed": {"type": "boolean"}
+        "signed": {"type": "boolean"},
+        "conf_sha256": {"$ref": "#/$defs/sha256"}
       }
     },
     "bios_files": {
@@ -113,6 +114,7 @@
           ]
         },
         "cmdline": {"type": "string"},
+        "layout": {"const": "profiles"},
         "uefi": {"$ref": "#/$defs/uefi_file"},
         "bios": {"$ref": "#/$defs/bios_files"},
         "variants": {
@@ -125,7 +127,9 @@
               "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$"},
               "title": {"type": "string", "minLength": 1},
               "cmdline": {"type": "string", "minLength": 1},
-              "uefi": {"$ref": "#/$defs/uefi_file"}
+              "uefi": {"$ref": "#/$defs/uefi_file"},
+              "profile": {"type": "integer", "minimum": 1, "maximum": 255},
+              "conf_sha256": {"$ref": "#/$defs/sha256"}
             }
           }
         },
