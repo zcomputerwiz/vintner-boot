@@ -288,6 +288,11 @@ def cmd_run_boot(args):
         "-display", "none",
         "-monitor", "none",
         "-serial", f"file:{log_path}",
+        # The testpoint also writes to this debug console (port 0xe9), which logs each
+        # byte as the guest writes it: the serial console can lose its last lines to
+        # the reset that follows.
+        "-chardev", f"file,id=dbg,path={log_path}.dbg",
+        "-device", "isa-debugcon,iobase=0xe9,chardev=dbg",
         "-no-reboot",
         "-drive", f"file={args.disk},format=raw,if=virtio",
         "-drive", f"file={args.seed},format=raw,if=virtio",
@@ -330,7 +335,7 @@ def cmd_run_boot(args):
     if timed_out:
         how_ended = f"killed after {args.timeout}s timeout"
     elif proc.returncode == 0:
-        if any(re.fullmatch(r"\[\s*\d+\.\d+\] sysrq: Resetting", l) for l in lines):
+        if any(re.fullmatch(r"\[\s*\d+\.\d+\] sysrq: Resetting", l) for l in lines) or "vintner-reset: " in read_log(log_path + ".dbg"):
             how_ended = "reset"
         elif any(re.fullmatch(r"\[\s*\d+\.\d+\] reboot: Power down", l) for l in lines):
             how_ended = "poweroff"
@@ -527,6 +532,7 @@ def evaluate_case(case, fw, out_dir, results_file):
             p1_ev.append(f"op boot ended: {how}")
 
     op_lines = op_log.splitlines()
+    op_dbg = read_log(f"{prefix}-op.log.dbg").splitlines()
     if case == "C0":
         tp_found = [l for l in op_lines if re.fullmatch(r"\[\s*\d+\.\d+\] vintner-testpoint:.*", l)]
         pub_found = [l for l in op_lines if l == "vintner publish: published generation 2"]
@@ -550,13 +556,23 @@ def evaluate_case(case, fw, out_dir, results_file):
         pub_indices = [i for i, l in enumerate(op_lines) if l == f"vintner publish: published generation {p}"]
         powerdown_indices = [i for i, l in enumerate(op_lines) if re.fullmatch(r"\[\s*\d+\.\d+\] reboot: Power down", l)]
 
-        if len(tp_indices) != 1:
+        # The reset can eat the console's last lines. The debug console (port 0xe9) has the
+        # testpoint and the reset marker as the guest wrote them: when the serial log
+        # lacks them, the debug console is the evidence, and says so.
+        dbg_tp = [l for l in op_dbg if l == f"vintner-testpoint: {want_tp}"]
+        dbg_reset = [l for l in op_dbg if l == f"vintner-reset: {want_tp}"]
+
+        if not tp_indices and len(dbg_tp) == 1:
+            p1_ev.append(f"{dbg_tp[0]} (debug console; the serial console lost the line)")
+        elif len(tp_indices) != 1:
             p1_ok = False
             p1_ev.append(f"testpoint '{want_tp}' matched {len(tp_indices)} times (expected exactly 1)")
         else:
             p1_ev.append(op_lines[tp_indices[0]])
 
-        if not sysrq_indices:
+        if not sysrq_indices and dbg_reset:
+            p1_ev.append(f"{dbg_reset[0]} (debug console; the serial console lost sysrq: Resetting)")
+        elif not sysrq_indices:
             p1_ok = False
             p1_ev.append("missing sysrq: Resetting")
         else:
