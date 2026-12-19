@@ -12,6 +12,9 @@ import (
 	"sync"
 )
 
+// debugconPort is the I/O port of QEMU's isa-debugcon device (iobase=0xe9).
+const debugconPort = 0xe9
+
 var (
 	mu     sync.Mutex
 	counts = make(map[string]int)
@@ -24,6 +27,24 @@ var (
 		defer f.Close()
 		_, err = fmt.Fprintf(f, "<2>vintner-testpoint: %s\n", name)
 		return err
+	}
+
+	// writeDebugcon sends msg to QEMU's isa-debugcon device (I/O port 0xe9)
+	// when the test VM has one. The device writes each byte to a file as the
+	// guest writes it, with no console and no printk in between, so the line
+	// survives the reset that follows. The serial console can lose its last lines
+	// to that reset: a message that printk has handed to another CPU to print is
+	// gone when sysrq 'b' resets the machine. Errors are ignored: a machine
+	// without the device has no /dev/port, or nothing listens at the port.
+	writeDebugcon = func(msg string) {
+		f, err := os.OpenFile("/dev/port", os.O_WRONLY, 0)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		for i := 0; i < len(msg); i++ {
+			_, _ = f.WriteAt([]byte{msg[i]}, debugconPort)
+		}
 	}
 
 	triggerSysrq = func() error {
@@ -65,9 +86,11 @@ func Hit(name string) {
 		return
 	}
 
+	writeDebugcon("vintner-testpoint: " + name + "\n")
 	if err := writeKmsg(name); err != nil {
 		panic(fmt.Sprintf("testpoint %s: write /dev/kmsg: %v", name, err))
 	}
+	writeDebugcon("vintner-reset: " + name + "\n")
 	if err := triggerSysrq(); err != nil {
 		panic(fmt.Sprintf("testpoint %s: write /proc/sysrq-trigger: %v", name, err))
 	}

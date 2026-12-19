@@ -16,6 +16,9 @@ func TestHitTaggedBuild(t *testing.T) {
 		writeKmsg = origKmsg
 		triggerSysrq = origSysrq
 	}()
+	origDebugcon := writeDebugcon
+	defer func() { writeDebugcon = origDebugcon }()
+	writeDebugcon = func(string) {}
 
 	var kmsgCalls []string
 	var sysrqCount int
@@ -128,4 +131,37 @@ func TestHitTaggedBuild(t *testing.T) {
 		}
 		os.Unsetenv("VINTNER_TEST_INTERRUPT")
 	})
+}
+
+// The testpoint is written to the debug console first, the reset marker after
+// the kernel message and before the reset, so a harness that loses the console's
+// last lines to the reset still sees both on the debug console.
+func TestHitWritesTheDebugConsole(t *testing.T) {
+	origD, origK, origS := writeDebugcon, writeKmsg, triggerSysrq
+	defer func() { writeDebugcon, writeKmsg, triggerSysrq = origD, origK, origS }()
+
+	var order []string
+	writeDebugcon = func(msg string) { order = append(order, "debugcon:"+msg) }
+	writeKmsg = func(name string) error { order = append(order, "kmsg:"+name); return nil }
+	triggerSysrq = func() error { order = append(order, "sysrq"); return nil }
+
+	ResetCounts()
+	os.Setenv("VINTNER_TEST_INTERRUPT", "gc-grubenv-written")
+	defer os.Unsetenv("VINTNER_TEST_INTERRUPT")
+	Hit("gc-grubenv-written")
+
+	want := []string{
+		"debugcon:vintner-testpoint: gc-grubenv-written\n",
+		"kmsg:gc-grubenv-written",
+		"debugcon:vintner-reset: gc-grubenv-written\n",
+		"sysrq",
+	}
+	if len(order) != len(want) {
+		t.Fatalf("calls = %q, want %q", order, want)
+	}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Errorf("call %d = %q, want %q", i, order[i], want[i])
+		}
+	}
 }
