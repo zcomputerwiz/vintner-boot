@@ -7,11 +7,13 @@ package atomicfile
 import (
 	"os"
 	"path/filepath"
+
+	"github.com/zcomputerwiz/vintner-boot/src/internal/bls"
 )
 
 // Write replaces path with data: a temporary file in the same directory (the
-// same file system, so the rename is one), synced, then renamed over path. The
-// directory must exist.
+// same file system, so the rename is one), synced, then renamed over path and the rename made durable
+// (bls.RenameSync). The directory must exist.
 func Write(path string, data []byte, perm os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
@@ -32,5 +34,9 @@ func Write(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	// The rename must be durable too, or a power cut shortly after leaves the old
+	// content, or on vfat (the ESP) a directory entry with no data: the menu
+	// timeout written to loader.conf was lost this way (B305). RenameSync syncs
+	// the file, both directories and the file systems.
+	return bls.RenameSync(tmp.Name(), path)
 }

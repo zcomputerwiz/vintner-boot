@@ -8,6 +8,28 @@ import (
 	"testing"
 )
 
+// The durable rename (B305: a menu timeout lost to a power cut) leaves the other files of the directory alone and
+// still replaces a file that exists, many times over.
+func TestWriteRepeatedKeepsNeighbours(t *testing.T) {
+	dir := t.TempDir()
+	other := filepath.Join(dir, "other.conf")
+	if err := os.WriteFile(other, []byte("keep\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "loader.conf")
+	for i := 0; i < 5; i++ {
+		if err := Write(p, []byte{byte('0' + i), '\n'}, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := os.ReadFile(p)
+	kept, _ := os.ReadFile(other)
+	ents, _ := os.ReadDir(dir)
+	if string(got) != "4\n" || string(kept) != "keep\n" || len(ents) != 2 {
+		t.Errorf("%q, %q, %d files", got, kept, len(ents))
+	}
+}
+
 func TestWrite(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "f.conf")
