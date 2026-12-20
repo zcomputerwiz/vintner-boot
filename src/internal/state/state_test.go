@@ -779,6 +779,9 @@ func profilesView(g int, counter string) *View {
 }
 
 func TestReconcileProfiles(t *testing.T) {
+	var m *manifest.Manifest
+	var a []Action
+	var r []string
 	run := func(img manifest.Image, v *View) (*manifest.Manifest, []Action, []string) {
 		m := &manifest.Manifest{Firmware: "uefi", Tries: 3, NextGeneration: 100, Images: []manifest.Image{img}}
 		a, r := Reconcile(m, v)
@@ -808,10 +811,14 @@ func TestReconcileProfiles(t *testing.T) {
 	if _, _, r := run(profilesImg(5, "GOOD"), v); len(r) != 1 || r[0] != "missing files for generation 5" {
 		t.Errorf("missing UKI: %v", r)
 	}
-	// A STAGED record with only its UKI in place is reported, as for the original layout.
-	v = &View{ProfileUKIs: map[string]string{"vintner-os-5.efi": "uki"}}
-	if m, a, r := run(profilesImg(5, "STAGED"), v); m.Images[0].State != "STAGED" || len(a) != 0 || len(r) != 1 {
-		t.Errorf("partial publish: %v %v %v", m.Images[0].State, a, r)
+	// Rule 2: a STAGED record whose publish stopped before the counted entry: the UKI
+	// and the variants' entries are leftovers and go, in that order of listing.
+	v = profilesView(5, "+3-0")
+	delete(v.EntryFiles, "vintner-os-5+3-0.conf")
+	m, a, r = run(profilesImg(5, "STAGED"), v)
+	wantA := []Action{{Type: "remove_profile_uki", Name: "vintner-os-5.efi"}, {Type: "remove_entry", Name: "vintner_variant-os-5-safe.conf"}}
+	if len(m.Images) != 0 || !reflect.DeepEqual(a, wantA) || len(r) != 0 {
+		t.Errorf("rule 2: %d images, %v, %v", len(m.Images), a, r)
 	}
 	// Rule 3: files without a record, and files of the other layout, are reported.
 	v = profilesView(5, "+3-0")
@@ -819,13 +826,13 @@ func TestReconcileProfiles(t *testing.T) {
 	v.EntryFiles["vintner-os-9+3-0.conf"] = "x"
 	v.EntryFiles["vintner_variant-os-5-video.conf"] = "x"
 	v.EntryFiles["other.conf"] = "x" // not ours
-	_, _, r := run(profilesImg(5, "GOOD"), v)
+	_, _, r = run(profilesImg(5, "GOOD"), v)
 	want := []string{"untracked uefi file EFI/vintner/vintner-os-9.efi", "untracked boot entry vintner-os-9+3-0.conf", "untracked boot entry vintner_variant-os-5-video.conf"}
 	if !reflect.DeepEqual(r, want) {
 		t.Errorf("untracked = %q, want %q", r, want)
 	}
 	// An image of the original layout does not see the new places.
-	m := &manifest.Manifest{Firmware: "uefi", Tries: 3, NextGeneration: 100, Images: []manifest.Image{uefiImg(5, "GOOD")}}
+	m = &manifest.Manifest{Firmware: "uefi", Tries: 3, NextGeneration: 100, Images: []manifest.Image{uefiImg(5, "GOOD")}}
 	if _, r := Reconcile(m, &View{UEFIFiles: map[string]string{"vintner-os-5+3-0.efi": "h"}}); len(r) != 0 {
 		t.Errorf("original layout: %v", r)
 	}

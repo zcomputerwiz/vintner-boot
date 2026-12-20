@@ -15,6 +15,18 @@ type Info struct {
 	OSRel     []byte
 	Cmdline   []byte
 	Uname     []byte
+	// Profiles are the profiles of a multi-profile UKI (UAPI.1; systemd 257), in
+	// order, so Profiles[0] is the ordinary boot; nil for a UKI without a .profile
+	// section. Cmdline is then the command line of profile 0.
+	Profiles []Profile
+}
+
+// Profile is one profile of a multi-profile UKI. A profile starts at a .profile
+// section and takes the sections after it up to the next one; sections before
+// the first .profile are shared by all. Only the command line is read here, since
+// that is all a variant of ours overrides.
+type Profile struct {
+	Cmdline []byte
 }
 
 // Read reads metadata from the specified Unified Kernel Image file.
@@ -29,8 +41,12 @@ func Read(path string) (*Info, error) {
 		OSRelease: make(map[string]string),
 	}
 
+	var shared []byte
+	var own []*[]byte // command line of each profile; nil when it has none of its own
 	for _, sec := range f.Sections {
 		switch sec.Name {
+		case ".profile":
+			own = append(own, nil)
 		case ".osrel":
 			info.OSRel, err = readSection(sec)
 			if err != nil {
@@ -38,9 +54,14 @@ func Read(path string) (*Info, error) {
 			}
 			info.OSRelease = parseOSRelease(info.OSRel)
 		case ".cmdline":
-			info.Cmdline, err = readSection(sec)
+			data, err := readSection(sec)
 			if err != nil {
 				return nil, err
+			}
+			if len(own) == 0 {
+				shared = data
+			} else {
+				own[len(own)-1] = &data
 			}
 		case ".uname":
 			info.Uname, err = readSection(sec)
@@ -48,6 +69,17 @@ func Read(path string) (*Info, error) {
 				return nil, err
 			}
 		}
+	}
+	info.Cmdline = shared
+	for _, c := range own {
+		cmd := shared
+		if c != nil {
+			cmd = *c
+		}
+		info.Profiles = append(info.Profiles, Profile{Cmdline: cmd})
+	}
+	if len(info.Profiles) > 0 {
+		info.Cmdline = info.Profiles[0].Cmdline
 	}
 
 	return info, nil

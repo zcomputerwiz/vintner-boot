@@ -169,8 +169,8 @@ func StagingNames(g int) []string {
 // or directory (rule 2), or finishing the BIOS arming of an image whose files
 // are in place (rule 1b).
 type Action struct {
-	Type       string // "remove_staging", "remove_efi" or "arm_bios"
-	Name       string // remove_staging: name in /vintner/staging/; remove_efi: name in /EFI/Linux/
+	Type       string // "remove_staging", "remove_efi", "remove_profile_uki", "remove_entry" or "arm_bios"
+	Name       string // remove_staging: name in /vintner/staging/; remove_efi: name in /EFI/Linux/; remove_profile_uki: in /EFI/vintner/; remove_entry: in /loader/entries/
 	Generation int    // arm_bios: the generation to arm
 	Tries      int    // arm_bios: counter length, the manifest's tries
 }
@@ -193,6 +193,10 @@ func Apply(bootStorage string, a Action) error {
 		// A variant's UKI that outlived its image: published before the ordinary
 		// UKI, so a power cut between the two leaves it alone (WO-0010 4.3).
 		return os.Remove(filepath.Join(bootStorage, "EFI", "Linux", a.Name))
+	case "remove_profile_uki":
+		return os.Remove(filepath.Join(bootStorage, "EFI", "vintner", a.Name))
+	case "remove_entry":
+		return os.Remove(filepath.Join(bootStorage, "loader", "entries", a.Name))
 	case "arm_bios":
 		path := filepath.Join(bootStorage, "grub", "grubenv")
 		env, err := grubenv.Read(path)
@@ -230,14 +234,17 @@ func (v *View) confFile(stem string) (bls.Entry, string, bool) {
 
 // profilesPlace reports, for an image of layout "profiles", whether its
 // multi-profile UKI and its entry (the counted one, and one per variant) are
-// present (any: the UKI or the image's entry; all: every file) and whether all
+// present (any: the image's entry; all: every file) and whether all
 // of them match their records.
 func (v *View) profilesPlace(img manifest.Image) (any, all, verify bool) {
 	stem := "vintner-os-" + strconv.Itoa(img.Generation)
 	all, verify = true, img.UEFI != nil
 	sha, ukiOK := v.ProfileUKIs[stem+".efi"]
 	_, cf, confOK := v.confFile(stem)
-	any = ukiOK || confOK
+	// The counted entry is what makes the image exist, as the counted UKI does in
+	// the original layout: the publisher writes it last, so a UKI or variant
+	// entries without it are the leftovers of a publish that stopped (rule 2).
+	any = confOK
 	all = ukiOK && confOK
 	verify = verify && ukiOK && confOK && sha == img.UEFI.SHA256 && v.EntryFiles[cf] == img.UEFI.ConfSHA256
 	for _, vr := range img.Variants {
@@ -423,6 +430,18 @@ func Reconcile(m *manifest.Manifest, v *View) (actions []Action, reports []strin
 			for _, s := range StagingNames(g) {
 				if staging[s] {
 					actions = append(actions, Action{Type: "remove_staging", Name: s})
+				}
+			}
+			if uefi && img.Layout == manifest.LayoutProfiles {
+				// A publish that stopped before its counted entry: the UKI and the
+				// variants' entries are in place, the image is not.
+				if f := fmt.Sprintf("vintner-os-%d.efi", g); v.ProfileUKIs[f] != "" {
+					actions = append(actions, Action{Type: "remove_profile_uki", Name: f})
+				}
+				for _, vr := range img.Variants {
+					if _, f, ok := v.confFile(bls.VariantStem(g, vr.ID)); ok {
+						actions = append(actions, Action{Type: "remove_entry", Name: f})
+					}
 				}
 			}
 			for _, vr := range img.Variants {

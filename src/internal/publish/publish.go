@@ -47,6 +47,9 @@ type UKIRequest struct {
 	OutputPath     string
 	SecureBootKey  string
 	SecureBootCert string
+	// Profiles are joined into the UKI as profiles 1, 2, ... (ADR-0004); a
+	// builder that is given any must implement ProfileBuilder.
+	Profiles []UKIProfile
 }
 
 type UKIBuilder interface {
@@ -116,19 +119,9 @@ func (RealPackageQuery) PackageAndVersion(vmlinuzPath string) (string, string, e
 type RealUKIBuilder struct{}
 
 func (RealUKIBuilder) Build(ctx context.Context, req UKIRequest) error {
-	ukifyPath := ""
-	for _, p := range []string{"/usr/bin/ukify", "/usr/lib/systemd/ukify"} {
-		if _, err := os.Stat(p); err == nil {
-			ukifyPath = p
-			break
-		}
-	}
-	if ukifyPath == "" {
-		var err error
-		ukifyPath, err = exec.LookPath("ukify")
-		if err != nil {
-			return errors.New("ukify not found")
-		}
+	ukifyPath, err := findUkify()
+	if err != nil {
+		return err
 	}
 
 	if _, err := os.Stat(req.StubPath); err != nil {
@@ -146,6 +139,20 @@ func (RealUKIBuilder) Build(ctx context.Context, req UKIRequest) error {
 	// The recovery image has no kernel ABI to name: ukify reads it from the kernel.
 	if req.Uname != "" {
 		args = append(args, "--uname="+req.Uname)
+	}
+	if len(req.Profiles) > 0 {
+		dir, err := os.MkdirTemp(filepath.Dir(req.OutputPath), "profiles-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		files, err := buildProfiles(ctx, ukifyPath, dir, req.Profiles)
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			args = append(args, "--join-profile="+f)
+		}
 	}
 	if req.SecureBootKey != "" && req.SecureBootCert != "" {
 		args = append(args,
@@ -192,6 +199,10 @@ type Options struct {
 	// KernelCmdlineFile holds the product's kernel command-line options (WO-0010
 	// 4.2); default <RootDir>/etc/kernel/cmdline.
 	KernelCmdlineFile string
+	// Layout is "" for the original UEFI layout (one UKI per variant) or
+	// "profiles" for ADR-0004's (one multi-profile UKI, Type #1 entries). It falls
+	// back to "" with a message when ukify is older than systemd 257.
+	Layout string
 	// InitialCmdline is the command line of the first image. It is used only when
 	// the manifest has no image yet (vintner install); otherwise the newest
 	// image's command line is carried forward.
@@ -770,6 +781,23 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 	// view predates the reconcile actions, which touch only staging and grubenv.
 	isBIOS := (m.Firmware == "bios" || m.Firmware == "both")
 	isUEFI := (m.Firmware == "uefi" || m.Firmware == "both")
+	if opts.Layout != "" && opts.Layout != LayoutProfiles {
+		return nil, fmt.Errorf("unknown layout %q", opts.Layout)
+	}
+	profilesLayout := false
+	if isUEFI && opts.Layout == LayoutProfiles {
+		if pb, ok := ukiBuilder.(ProfileBuilder); !ok {
+			fmt.Fprintln(stderr, "vintner publish: layout profiles needs a UKI builder with profile support: publishing one UKI per variant")
+		} else if err := pb.SupportsProfiles(ctx); err != nil {
+			fmt.Fprintf(stderr, "vintner publish: layout profiles is not available (%v): publishing one UKI per variant\n", err)
+		} else {
+			profilesLayout = true
+		}
+	}
+	wantLayout := ""
+	if profilesLayout {
+		wantLayout = LayoutProfiles
+	}
 	if newestSameABI != nil && (newestSameABI.State == "TRYING" || newestSameABI.State == "GOOD") &&
 		v.FilesVerify(*newestSameABI, isUEFI, isBIOS) {
 		currentKernelSHA, err := fileSHA256(vmlinuzPath)
@@ -779,16 +807,14 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 		} else if newestSameABI.BIOS != nil {
 			expectedKernelSHA = newestSameABI.BIOS.Files.Vmlinuz
 		} else {
-			efiDir := filepath.Join(bootStorageDir, "EFI", "Linux")
-			stem := fmt.Sprintf("vintner-os-%d", newestSameABI.Generation)
-			if ukiFile, err := bls.Find(efiDir, stem); err == nil {
-				if peSHA, err := ukiSectionSHA256(filepath.Join(efiDir, ukiFile), ".linux"); err == nil {
+			if ukiPath, err := imageUKIFile(bootStorageDir, newestSameABI); err == nil {
+				if peSHA, err := ukiSectionSHA256(ukiPath, ".linux"); err == nil {
 					expectedKernelSHA = peSHA
 				}
 			}
 		}
 
-		if err == nil && expectedKernelSHA != "" && expectedKernelSHA == currentKernelSHA && newestSameABI.Cmdline == baseCmdline &&
+		if err == nil && expectedKernelSHA != "" && expectedKernelSHA == currentKernelSHA && newestSameABI.Cmdline == baseCmdline && newestSameABI.Layout == wantLayout &&
 			(sameVariants(newestSameABI.Variants, wantVariants) || variantsDidNotFit(newestSameABI, wantVariants, diskChecker, bootStorageDir)) {
 			currentInitrdSHA, err := fileSHA256(initrdPath)
 			if err == nil {
@@ -796,10 +822,8 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 				if newestSameABI.BIOS != nil {
 					initrdMatch = (newestSameABI.BIOS.Files.InitrdImg == currentInitrdSHA)
 				} else {
-					efiDir := filepath.Join(bootStorageDir, "EFI", "Linux")
-					stem := fmt.Sprintf("vintner-os-%d", newestSameABI.Generation)
-					if ukiFile, err := bls.Find(efiDir, stem); err == nil {
-						if peSHA, err := ukiInitrdSHA256(filepath.Join(efiDir, ukiFile)); err == nil {
+					if ukiPath, err := imageUKIFile(bootStorageDir, newestSameABI); err == nil {
+						if peSHA, err := ukiInitrdSHA256(ukiPath); err == nil {
 							initrdMatch = (peSHA == currentInitrdSHA)
 						}
 					}
@@ -909,6 +933,8 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 	var ukiSHA string
 	var ukiSize int
 	var builtVariants []builtVariant
+	var ordinaryEntry profileEntry // layout "profiles": the counted entry, and one per variant
+	var variantEntries []profileEntry
 
 	if isUEFI {
 		osReleaseOrig := filepath.Join(rootDir, "etc", "os-release")
@@ -923,7 +949,7 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 		}
 
 		ukiBuiltPath = filepath.Join(buildDir, fmt.Sprintf("vintner-os-%d.efi", g))
-		err = ukiBuilder.Build(ctx, UKIRequest{
+		ordinaryReq := UKIRequest{
 			LinuxPath:      srcVmlinuz,
 			InitrdPath:     srcInitrd,
 			StubPath:       stubPath,
@@ -933,7 +959,13 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 			OutputPath:     ukiBuiltPath,
 			SecureBootKey:  sbKeyPath,
 			SecureBootCert: sbCertPath,
-		})
+		}
+		if profilesLayout {
+			for _, dv := range declared {
+				ordinaryReq.Profiles = append(ordinaryReq.Profiles, UKIProfile{ID: dv.ID, Title: dv.Title, Cmdline: dv.Cmdline(baseCmdline)})
+			}
+		}
+		err = ukiBuilder.Build(ctx, ordinaryReq)
 		if err != nil {
 			return nil, fmt.Errorf("build UKI: %w", err)
 		}
@@ -952,7 +984,7 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 		// since each is a full UKI: when they do not fit, publish the ordinary image
 		// without them and say so; never make room by dropping a GOOD image or
 		// recovery.
-		if len(declared) > 0 {
+		if len(declared) > 0 && !profilesLayout {
 			ordinary := uint64(ukiSize)
 			if isBIOS {
 				for _, p := range []string{srcVmlinuz, srcInitrd} {
@@ -971,7 +1003,22 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 		// One more UKI per variant: the same kernel and initramfs, the variant's
 		// command line, no boot counter.
 		var variantBytes int
-		for _, dv := range declared {
+		variantUKIs := declared
+		if profilesLayout {
+			variantUKIs = nil // the variants are profiles of the one UKI
+			title := MenuTitle(menuName, menuDate)
+			ordinaryEntry = profileEntry{
+				name: fmt.Sprintf("vintner-os-%d+%d-0.conf", g, m.Tries),
+				text: entryConf(title, strconv.Itoa(g), profileEFIPath(g), ""),
+			}
+			for i, dv := range declared {
+				variantEntries = append(variantEntries, profileEntry{
+					name: bls.VariantStem(g, dv.ID) + ".conf",
+					text: entryConf(VariantMenuTitle(title, dv.Title), fmt.Sprintf("%d~%s", g, dv.ID), profileEFIPath(g), fmt.Sprintf("@%d", i+1)),
+				})
+			}
+		}
+		for _, dv := range variantUKIs {
 			vOsRelease := filepath.Join(buildDir, "os-release-"+dv.ID)
 			if err := generateOSRelease(osReleaseOrig, vOsRelease, prod.Name, g, menuDate, dv.ID, dv.Title); err != nil {
 				return nil, fmt.Errorf("generate os-release of variant %s: %w", dv.ID, err)
@@ -1103,10 +1150,17 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 			Size:   ukiSize,
 			Signed: manifest.SignedTier(m.SecureBootTier),
 		}
+		if profilesLayout {
+			newImg.Layout = LayoutProfiles
+			newImg.UEFI.ConfSHA256 = textSHA256(ordinaryEntry.text)
+		}
 	}
-	for _, wv := range wantVariants {
+	for i, wv := range wantVariants {
 		rec := wv
-		if isUEFI {
+		if profilesLayout {
+			rec.Profile = i + 1
+			rec.ConfSHA256 = textSHA256(variantEntries[i].text)
+		} else if isUEFI {
 			for _, bv := range builtVariants {
 				if bv.v.ID == wv.ID {
 					rec.UEFI = &manifest.UEFIFile{Entry: bls.VariantStem(g, wv.ID), SHA256: bv.sha, Size: bv.size, Signed: manifest.SignedTier(m.SecureBootTier)}
@@ -1239,6 +1293,18 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 		if string(uInfo.Cmdline) != baseCmdline {
 			return nil, cleanupStagingAndRefuse(fmt.Errorf(".cmdline mismatch: got %q, want %q", string(uInfo.Cmdline), baseCmdline))
 		}
+		if profilesLayout {
+			// The variants are profiles 1 to n, in declaration order; profile 0 is
+			// the ordinary boot, which uInfo.Cmdline already covers.
+			if len(uInfo.Profiles) != 1+len(declared) && !(len(declared) == 0 && len(uInfo.Profiles) == 0) {
+				return nil, cleanupStagingAndRefuse(fmt.Errorf("the UKI has %d profiles, want %d", len(uInfo.Profiles), 1+len(declared)))
+			}
+			for i, dv := range declared {
+				if want := dv.Cmdline(baseCmdline); string(uInfo.Profiles[i+1].Cmdline) != want {
+					return nil, cleanupStagingAndRefuse(fmt.Errorf("variant %s: profile %d .cmdline is %q, want %q", dv.ID, i+1, uInfo.Profiles[i+1].Cmdline, want))
+				}
+			}
+		}
 		for i, bv := range builtVariants {
 			sv := stagedVariants[i]
 			if readSHA, err := fileSHA256(sv); err != nil || readSHA != bv.sha {
@@ -1282,7 +1348,11 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	// 11. Publish.
-	if isUEFI {
+	if isUEFI && profilesLayout {
+		if err := publishProfileFiles(bootStorageDir, stagedUKI, g, variantEntries, ordinaryEntry); err != nil {
+			return nil, err
+		}
+	} else if isUEFI {
 		efiDir := filepath.Join(bootStorageDir, "EFI", "Linux")
 		if err := os.MkdirAll(efiDir, 0755); err != nil {
 			return nil, fmt.Errorf("create EFI/Linux dir: %w", err)
