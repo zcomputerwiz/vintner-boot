@@ -101,6 +101,7 @@ This document lists what vintner-boot protects, from whom, and where v1 delibera
   - `default vintner-*` ignores foreign entries.
   - The health service reports a set `LoaderEntryDefault`, a set `LoaderConfigTimeout`, foreign entries, and `vintner-*` files the manifest does not list. It deletes nothing (architecture §4.1).
   - Under Secure Boot, a foreign entry still has to be signed by an enrolled key.
+  - Layout `profiles` ([ADR-0004](adr/0004-multi-profile-uki-and-type1-counter.md)): the Type #1 entries in `/loader/entries` are not signed, and each names the UKI it starts. Whoever can write boot storage can point an entry at a different signed UKI or give it an `options @<n>` that picks another profile, as they could already delete UKIs or add entries. Under Secure Boot the stub applies only `@<n>` from the entry's `options` and the command line of every profile is inside the signed UKI, so an entry cannot add a kernel parameter. The health service lists `vintner-os-*` and `vintner_variant-os-*` entries and `/EFI/vintner` files that no record of the layout owns, the same report as for `/EFI/Linux`. The stub measures a nonzero profile into PCR 12 (not yet checked against a TPM policy).
 - **Residual risk:** Root can always redirect the next boot. Detection, not prevention, is the v1 goal.
 
 ### T6: side-loaded files picked up by systemd-stub
