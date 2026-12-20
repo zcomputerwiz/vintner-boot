@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -452,5 +453,67 @@ func TestValidateRejectsBadESPPartUUID(t *testing.T) {
 	m.ESP = &ESP{PartUUID: "nope"}
 	if err := m.Validate(); err == nil {
 		t.Fatal("bad ESP partuuid accepted")
+	}
+}
+
+// ADR-0004: the "profiles" layout records one multi-profile UKI and a Type #1
+// entry per boot entry, and its variants are profiles, not UKIs.
+func TestValidationProfilesLayout(t *testing.T) {
+	data, err := os.ReadFile("../../../schema/examples/manifest-uefi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := strings.Repeat("a", 64)
+	load := func() *Manifest {
+		var m Manifest
+		if err := json.Unmarshal(data, &m); err != nil {
+			t.Fatal(err)
+		}
+		img := &m.Images[0]
+		img.Layout = LayoutProfiles
+		img.UEFI.ConfSHA256 = h
+		img.Variants = []Variant{
+			{ID: "safe", Title: "Safe Mode", Cmdline: img.Cmdline + " wexmode=safe vintner.variant=safe", Profile: 1, ConfSHA256: h},
+			{ID: "video", Title: "Basic video", Cmdline: img.Cmdline + " nomodeset vintner.variant=video", Profile: 2, ConfSHA256: h},
+		}
+		return &m
+	}
+	if err := load().Validate(); err != nil {
+		t.Fatalf("a valid profiles manifest: %v", err)
+	}
+	for _, tt := range []struct {
+		name    string
+		mutate  func(*Manifest)
+		wantErr string
+	}{
+		{"unknown layout", func(m *Manifest) { m.Images[0].Layout = "other" }, "invalid layout"},
+		{"profiles needs a conf hash on the image", func(m *Manifest) { m.Images[0].UEFI.ConfSHA256 = "" }, "conf_sha256"},
+		{"a conf hash needs the profiles layout", func(m *Manifest) { m.Images[0].Layout = ""; m.Images[0].Variants = nil }, "conf_sha256"},
+		{"a bad conf hash", func(m *Manifest) { m.Images[0].UEFI.ConfSHA256 = "xyz" }, "conf_sha256"},
+		{"a variant has no UKI of its own", func(m *Manifest) {
+			m.Images[0].Variants[0].UEFI = &UEFIFile{Entry: "vintner_variant-os-1-safe", SHA256: h, Size: 1}
+		}, "no uefi file"},
+		{"a variant needs a profile number", func(m *Manifest) { m.Images[0].Variants[0].Profile = 0 }, "profile number"},
+		{"a profile number is at most 255", func(m *Manifest) { m.Images[0].Variants[0].Profile = 256 }, "profile number"},
+		{"a variant needs a conf hash", func(m *Manifest) { m.Images[0].Variants[0].ConfSHA256 = "" }, "conf_sha256"},
+		{"two variants of one profile", func(m *Manifest) { m.Images[0].Variants[1].Profile = 1 }, "duplicate profile"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := load()
+			tt.mutate(m)
+			if err := m.Validate(); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("Validate() = %v, want an error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+
+	// The original layout takes no profile fields.
+	m := load()
+	m.Images[0].Layout = ""
+	m.Images[0].UEFI.ConfSHA256 = ""
+	m.Images[0].Variants = []Variant{{ID: "safe", Title: "Safe Mode", Cmdline: m.Images[0].Cmdline + " vintner.variant=safe",
+		UEFI: &UEFIFile{Entry: "vintner_variant-os-1-safe", SHA256: h, Size: 1}, Profile: 1}}
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "need layout") {
+		t.Errorf("a profile number outside the profiles layout: %v", err)
 	}
 }

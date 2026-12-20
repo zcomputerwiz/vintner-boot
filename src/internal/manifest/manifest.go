@@ -69,8 +69,14 @@ type Image struct {
 	Kernel     Kernel      `json:"kernel"`
 	ModuleTree *ModuleTree `json:"module_tree"`
 	Cmdline    string      `json:"cmdline"`
-	UEFI       *UEFIFile   `json:"uefi,omitempty"`
-	BIOS       *BIOSFiles  `json:"bios,omitempty"`
+	// Layout is how the image's UEFI files are laid out. "" is the original: one
+	// counted UKI in /EFI/Linux, and one more uncounted UKI per variant. "profiles"
+	// is ADR-0004: one uncounted multi-profile UKI in /EFI/vintner, with Type #1
+	// entries in /loader/entries (the counted one for the image, an uncounted one per
+	// variant that selects its profile).
+	Layout string     `json:"layout,omitempty"`
+	UEFI   *UEFIFile  `json:"uefi,omitempty"`
+	BIOS   *BIOSFiles `json:"bios,omitempty"`
 	// Variants are the extra boot entries published with the image (WO-0010 4.3).
 	Variants  []Variant `json:"variants,omitempty"`
 	Created   string    `json:"created"`
@@ -86,6 +92,12 @@ type Variant struct {
 	Title   string    `json:"title"`
 	Cmdline string    `json:"cmdline"`
 	UEFI    *UEFIFile `json:"uefi,omitempty"`
+	// Profile is the variant's profile number in the image's multi-profile UKI, 1 or
+	// more (profile 0 is the ordinary boot), and ConfSHA256 the hash of its Type #1
+	// entry. Both are set exactly in layout "profiles", which gives the variant no UKI
+	// of its own.
+	Profile    int    `json:"profile,omitempty"`
+	ConfSHA256 string `json:"conf_sha256,omitempty"`
 }
 
 type Kernel struct {
@@ -105,7 +117,12 @@ type UEFIFile struct {
 	SHA256 string `json:"sha256"`
 	Size   int    `json:"size"`
 	Signed bool   `json:"signed,omitempty"`
+	// ConfSHA256 is the hash of the image's Type #1 entry; layout "profiles" only.
+	ConfSHA256 string `json:"conf_sha256,omitempty"`
 }
+
+// LayoutProfiles is Image.Layout for the multi-profile layout of ADR-0004.
+const LayoutProfiles = "profiles"
 
 type BIOSFiles struct {
 	Dir   string       `json:"dir"`
@@ -435,6 +452,18 @@ func (m *Manifest) Validate() error {
 			return fmt.Errorf("bios present for uefi firmware in image %d", i)
 		}
 
+		if img.Layout != "" && img.Layout != LayoutProfiles {
+			return fmt.Errorf("invalid layout %q in image %d", img.Layout, i)
+		}
+		profiles := img.Layout == LayoutProfiles
+		if profiles && img.UEFI == nil {
+			return fmt.Errorf("layout %s needs a uefi record in image %d", LayoutProfiles, i)
+		}
+		if img.UEFI != nil {
+			if profiles != (img.UEFI.ConfSHA256 != "") || (profiles && !sha256Re.MatchString(img.UEFI.ConfSHA256)) {
+				return fmt.Errorf("uefi conf_sha256 must be a hash exactly when the layout is %s, in image %d", LayoutProfiles, i)
+			}
+		}
 		expectedStem := fmt.Sprintf("vintner-os-%d", img.Generation)
 		if img.UEFI != nil {
 			if SignedTier(m.SecureBootTier) && !img.UEFI.Signed {
@@ -454,6 +483,7 @@ func (m *Manifest) Validate() error {
 			}
 		}
 		varSeen := make(map[string]bool)
+		profileSeen := make(map[int]bool)
 		for _, v := range img.Variants {
 			if !variants.ValidID(v.ID) {
 				return fmt.Errorf("invalid variant id %q in image %d", v.ID, i)
@@ -464,6 +494,20 @@ func (m *Manifest) Validate() error {
 			varSeen[v.ID] = true
 			if v.Title == "" || !strings.Contains(" "+v.Cmdline+" ", " "+variants.Token+v.ID+" ") {
 				return fmt.Errorf("variant %s of image %d needs a title and vintner.variant=%s in its cmdline", v.ID, i, v.ID)
+			}
+			if profiles {
+				// A profile of the image's UKI: no UKI of its own, a profile number, an entry.
+				if v.UEFI != nil || v.Profile < 1 || v.Profile > 255 || !sha256Re.MatchString(v.ConfSHA256) {
+					return fmt.Errorf("variant %s of image %d: layout %s needs a profile number (1 to 255), a conf_sha256 and no uefi file", v.ID, i, LayoutProfiles)
+				}
+				if profileSeen[v.Profile] {
+					return fmt.Errorf("duplicate profile %d in image %d", v.Profile, i)
+				}
+				profileSeen[v.Profile] = true
+				continue
+			}
+			if v.Profile != 0 || v.ConfSHA256 != "" {
+				return fmt.Errorf("variant %s of image %d: profile and conf_sha256 need layout %s", v.ID, i, LayoutProfiles)
 			}
 			if (m.Firmware == "uefi" || m.Firmware == "both") != (v.UEFI != nil) {
 				return fmt.Errorf("variant %s of image %d: uefi file must be present exactly when the firmware has UEFI", v.ID, i)

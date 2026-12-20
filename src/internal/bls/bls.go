@@ -16,16 +16,48 @@ type Entry struct {
 	Counted bool
 	Left    int
 	Done    int
+	// Ext is ".efi" for a Type #2 entry (a UKI in /EFI/Linux) and ".conf" for a
+	// Type #1 entry (/loader/entries). The zero value means ".efi".
+	Ext string
+}
+
+// Extensions of the two kinds of boot entry file (ADR-0004).
+const (
+	extEFI  = ".efi"
+	extConf = ".conf"
+)
+
+func (e Entry) ext() string {
+	if e.Ext == "" {
+		return extEFI
+	}
+	return e.Ext
 }
 
 // Parse extracts the stem and boot counter from a filename matching <stem>[+LEFT[-DONE]].efi.
 func Parse(filename string) (Entry, bool) {
+	return parseExt(filename, extEFI)
+}
+
+// ParseConf is Parse for a Type #1 entry, <stem>[+LEFT[-DONE]].conf (ADR-0004):
+// the counter is on the entry file, not on the UKI it points to.
+func ParseConf(filename string) (Entry, bool) {
+	return parseExt(filename, extConf)
+}
+
+func parseExt(filename, want string) (Entry, bool) {
 	ext := filepath.Ext(filename)
-	if !strings.EqualFold(ext, ".efi") {
+	if !strings.EqualFold(ext, want) {
 		return Entry{}, false
 	}
+	e, ok := parseBase(filename[:len(filename)-len(ext)])
+	if ok && want == extConf {
+		e.Ext = extConf
+	}
+	return e, ok
+}
 
-	base := filename[:len(filename)-len(ext)]
+func parseBase(base string) (Entry, bool) {
 
 	lastPlus := strings.LastIndexByte(base, '+')
 	if lastPlus == -1 {
@@ -66,9 +98,9 @@ func Parse(filename string) (Entry, bool) {
 
 func (e Entry) Name() string {
 	if !e.Counted {
-		return e.Stem + ".efi"
+		return e.Stem + e.ext()
 	}
-	return fmt.Sprintf("%s+%d-%d.efi", e.Stem, e.Left, e.Done)
+	return fmt.Sprintf("%s+%d-%d%s", e.Stem, e.Left, e.Done, e.ext())
 }
 
 func (e Entry) Bad() bool {
@@ -102,7 +134,12 @@ func IsVintnerRecovery(stem string) (slot string, ok bool) {
 	return "", false
 }
 
-func Find(dir, stem string) (string, error) {
+func Find(dir, stem string) (string, error) { return find(dir, stem, extEFI) }
+
+// FindConf is Find for Type #1 entries in dir (/loader/entries).
+func FindConf(dir, stem string) (string, error) { return find(dir, stem, extConf) }
+
+func find(dir, stem, ext string) (string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", err
@@ -113,7 +150,7 @@ func Find(dir, stem string) (string, error) {
 		if e.IsDir() {
 			continue
 		}
-		if parsed, ok := Parse(e.Name()); ok {
+		if parsed, ok := parseExt(e.Name(), ext); ok {
 			if parsed.Stem == stem {
 				matched = append(matched, e.Name())
 			}
@@ -160,22 +197,31 @@ func RenameSync(oldpath, newpath string) error {
 	return nil
 }
 
-func Rearm(dir, stem string, tries int) error {
+func Rearm(dir, stem string, tries int) error { return rearm(dir, stem, tries, extEFI) }
+
+// RearmConf is Rearm for a Type #1 entry in dir: the counter is renamed on the
+// .conf file (ADR-0004).
+func RearmConf(dir, stem string, tries int) error { return rearm(dir, stem, tries, extConf) }
+
+func rearm(dir, stem string, tries int, ext string) error {
 	if slot, ok := IsVintnerRecovery(stem); ok && slot == "b" {
 		return fmt.Errorf("recovery B never carries a counter")
 	}
+	if _, _, isVariant := IsVintnerVariant(stem); isVariant {
+		return fmt.Errorf("a variant never carries a counter")
+	}
 
-	match, err := Find(dir, stem)
+	match, err := find(dir, stem, ext)
 	if err != nil {
 		return err
 	}
 
-	parsed, _ := Parse(match)
+	parsed, _ := parseExt(match, ext)
 	if parsed.Counted && parsed.Left == tries && parsed.Done == 0 {
 		return nil
 	}
 
-	newName := fmt.Sprintf("%s+%d-0.efi", stem, tries)
+	newName := fmt.Sprintf("%s+%d-0%s", stem, tries, ext)
 	if match == newName {
 		return nil
 	}
@@ -183,19 +229,27 @@ func Rearm(dir, stem string, tries int) error {
 	return RenameSync(filepath.Join(dir, match), filepath.Join(dir, newName))
 }
 
-func SetBad(dir, stem string) error {
+func SetBad(dir, stem string) error { return setBad(dir, stem, extEFI) }
+
+// SetBadConf is SetBad for a Type #1 entry in dir (ADR-0004).
+func SetBadConf(dir, stem string) error { return setBad(dir, stem, extConf) }
+
+func setBad(dir, stem, ext string) error {
 	if slot, ok := IsVintnerRecovery(stem); ok && slot == "b" {
 		return fmt.Errorf("recovery B never carries a counter")
 	}
+	if _, _, isVariant := IsVintnerVariant(stem); isVariant {
+		return fmt.Errorf("a variant never carries a counter")
+	}
 
-	match, err := Find(dir, stem)
+	match, err := find(dir, stem, ext)
 	if err != nil {
 		return err
 	}
 
-	parsed, _ := Parse(match)
+	parsed, _ := parseExt(match, ext)
 
-	newName := fmt.Sprintf("%s+0-%d.efi", stem, parsed.Done)
+	newName := fmt.Sprintf("%s+0-%d%s", stem, parsed.Done, ext)
 	if match == newName {
 		return nil
 	}
