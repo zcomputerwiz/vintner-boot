@@ -58,6 +58,7 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 	sbDir := fs.String("secure-boot-dir", "", "where the machine key is kept (default <target>/etc/vintner/secureboot)")
 	sbEnrolled := fs.Bool("secure-boot-enrolled", false, "the machine certificate is in the firmware's db (tier A) or shim's MOK list (tier B); use when the installer cannot read the firmware's variables")
 	mokPasswordFile := fs.String("mok-password-file", "", "tier B: a file holding the one-time password for MokManager (default: vintner install makes one and prints it)")
+	uefiLayout := fs.String("layout", "", "UEFI layout of the generations: empty (one UKI per image and variant) or \"profiles\" (one multi-profile UKI per generation, ADR-0004; needs ukify from systemd 257). Recorded in <target>/etc/vintner/layout")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -139,7 +140,7 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 		Firmware: *firmware, Layout: l, Payload: pl,
 		TargetDir: *target, ESPDir: *espDir, BootStorageDir: *bsDir,
 		EFIVarDir: *efivars, NoEFIVars: *efivars == "none", RecoveryExtraA: *recA, RecoveryExtraB: *recB, RecoveryTitle: *recTitle, PlymouthTheme: *plymouthTheme,
-		SecureBootTier: *sbTier, SecureBootDir: *sbDir, SecureBootEnrolled: *sbEnrolled, MOKPassword: mokPassword,
+		SecureBootTier: *sbTier, SecureBootDir: *sbDir, UEFILayout: *uefiLayout, SecureBootEnrolled: *sbEnrolled, MOKPassword: mokPassword,
 		Log: stdout,
 	}}
 	if *firmware != "bios" && opts.ESPDir == "" {

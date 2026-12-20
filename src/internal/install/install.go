@@ -91,6 +91,11 @@ type Options struct {
 	// (WO-0010 5.2, docs/secure-boot.md §8).
 	SecureBootTier string
 	SecureBootDir  string // default <TargetDir>/etc/vintner/secureboot
+	// UEFILayout is the UEFI layout of the published generations: "" (one UKI per
+	// ordinary image and per variant) or "profiles" (one multi-profile UKI,
+	// ADR-0004). The installer records it in <TargetDir>/etc/vintner/layout, where
+	// every later publish reads it, and publishes generation 1 in it.
+	UEFILayout string
 	// SecureBootEnrolled says the certificate is in the firmware's db (tier A) or
 	// shim's MOK list (tier B), without the installer being able to read it
 	// (installing from outside the machine).
@@ -295,6 +300,9 @@ func (d *deployer) stage(ctx context.Context) error {
 			return d.fail("check", errors.New("grub-mkimage is not installed (package grub-common); it builds GRUB's core image"))
 		}
 	}
+	if d.UEFILayout != "" && d.UEFILayout != publish.LayoutProfiles {
+		return d.fail("check", fmt.Errorf("unknown layout %q (only %q)", d.UEFILayout, publish.LayoutProfiles))
+	}
 	machineID, err := d.machineID()
 	if err != nil {
 		return d.fail("check", err)
@@ -347,6 +355,9 @@ func (d *deployer) stage(ctx context.Context) error {
 		return err
 	}
 	if err := d.writeDKMSDropIn(); err != nil {
+		return err
+	}
+	if err := d.writeLayoutFile(); err != nil {
 		return err
 	}
 	if err := d.setPlymouth(); err != nil {
@@ -501,6 +512,23 @@ func (d *deployer) putBS(rel string, data []byte) error {
 	}
 	d.bsFiles[rel] = sum(data)
 	d.rec("wrote %s on boot storage", rel)
+	return nil
+}
+
+// writeLayoutFile records the profiles layout for the publisher (ADR-0004). It
+// is a UEFI matter: BIOS has no such layout, and the file is not written then.
+func (d *deployer) writeLayoutFile() error {
+	if d.UEFILayout == "" || !d.uefi {
+		return nil
+	}
+	p := filepath.Join(d.TargetDir, filepath.FromSlash(publish.LayoutFile))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return d.fail("layout", err)
+	}
+	if err := writeFileSync(p, []byte(d.UEFILayout+"\n")); err != nil {
+		return d.fail("layout", err)
+	}
+	d.rec("wrote /%s: generations are published in layout %s", publish.LayoutFile, d.UEFILayout)
 	return nil
 }
 
