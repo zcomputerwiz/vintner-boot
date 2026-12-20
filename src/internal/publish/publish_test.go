@@ -22,7 +22,29 @@ import (
 	"github.com/zcomputerwiz/vintner-boot/src/internal/state"
 )
 
+type testSection struct {
+	name string
+	data []byte
+}
+
 func writeTestPE(path string, osrel, cmdline, uname, initrd []byte) error {
+	var sections []testSection
+	if osrel != nil {
+		sections = append(sections, testSection{".osrel", osrel})
+	}
+	if cmdline != nil {
+		sections = append(sections, testSection{".cmdline", cmdline})
+	}
+	if uname != nil {
+		sections = append(sections, testSection{".uname", uname})
+	}
+	if initrd != nil {
+		sections = append(sections, testSection{".initrd", initrd})
+	}
+	return writeTestPESections(path, sections)
+}
+
+func writeTestPESections(path string, sections []testSection) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
@@ -43,24 +65,6 @@ func writeTestPE(path string, osrel, cmdline, uname, initrd []byte) error {
 
 	fileHeader := make([]byte, 20)
 	binary.LittleEndian.PutUint16(fileHeader[0:], 0x8664)
-
-	type section struct {
-		name string
-		data []byte
-	}
-	var sections []section
-	if osrel != nil {
-		sections = append(sections, section{".osrel", osrel})
-	}
-	if cmdline != nil {
-		sections = append(sections, section{".cmdline", cmdline})
-	}
-	if uname != nil {
-		sections = append(sections, section{".uname", uname})
-	}
-	if initrd != nil {
-		sections = append(sections, section{".initrd", initrd})
-	}
 
 	binary.LittleEndian.PutUint16(fileHeader[2:], uint16(len(sections)))
 	optHeaderSize := uint16(240)
