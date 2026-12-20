@@ -853,3 +853,18 @@ func TestScanProfileFiles(t *testing.T) {
 		t.Fatalf("Scan: %+v %v", v, err)
 	}
 }
+
+// vintner's own Type #1 entries (layout "profiles") are not "foreign"; others are.
+func TestCheckHealthEntriesOfTheProfilesLayout(t *testing.T) {
+	m := &manifest.Manifest{Firmware: "uefi", SecureBootTier: "none"}
+	v := &View{LoaderEntries: []string{"vintner-os-2+3-0.conf", "vintner_variant-os-2-safe.conf", "vintner-recovery-a.conf", "windows.conf", "vintner-os-2.efi"}}
+	var foreign []string
+	for _, r := range CheckHealth(m, v, t.TempDir(), t.TempDir(), false) {
+		if strings.HasPrefix(r, "foreign entry in /loader/entries: ") {
+			foreign = append(foreign, strings.TrimPrefix(r, "foreign entry in /loader/entries: "))
+		}
+	}
+	if want := []string{"vintner-recovery-a.conf", "windows.conf", "vintner-os-2.efi"}; !reflect.DeepEqual(foreign, want) {
+		t.Errorf("foreign = %q, want %q", foreign, want)
+	}
+}

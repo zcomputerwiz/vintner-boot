@@ -74,7 +74,7 @@ def evaluate(a):
         p = os.path.join(a.out, f"snap-{name}.json")
         return json.load(open(p)) if os.path.isfile(p) else {}
 
-    prep, op, b1, b2, b3 = (load(n) for n in ("prep", "L1-op", "L1-b1", "L1-b2", "L1-b3"))
+    prep, op, b1, opv, b2, b3 = (load(n) for n in ("prep", "L1-op", "L1-b1", "L1-opv", "L1-b2", "L1-b3"))
 
     # P1: the publisher wrote the layout, and the manifest says what it wrote.
     g2 = image(op, 2)
@@ -101,15 +101,26 @@ def evaluate(a):
     # P4: a variant boot runs profile 1 and changes nothing (D-D).
     sel, cmd = report(os.path.join(a.out, "L1-b2.log"))
     g2b = image(b2, 2)
+    # The boot before it (the one that set the one-shot) is the baseline: it blessed generation 2 again.
+    g2o = image(opv, 2)
     ok = sel == "vintner_variant-os-2-safe.conf" and cmd is not None and "vintner.variant=safe" in cmd and \
-        b2.get("entries") == b1.get("entries") and b2.get("sha") == b1.get("sha") and bool(g2b) and bool(g2) and \
-        g2b["state"] == "GOOD" and g2b["last_good"] == g2["last_good"]
-    row("P4", "L1", ok, f"selected {sel!r}, variant in cmdline {cmd is not None and 'vintner.variant=safe' in cmd}, entries {b2.get('entries')}, last_good {g2 and g2['last_good']} -> {g2b and g2b['last_good']}")
+        b2.get("entries") == opv.get("entries") and b2.get("sha") == opv.get("sha") and bool(g2b) and bool(g2o) and \
+        g2b["state"] == "GOOD" and g2b["last_good"] == g2o["last_good"]
+    row("P4", "L1", ok, f"selected {sel!r}, variant in cmdline {cmd is not None and 'vintner.variant=safe' in cmd}, entries {b2.get('entries')}, last_good {g2o and g2o['last_good']} -> {g2b and g2b['last_good']}")
 
     # P5: the one-shot is spent, so the next boot is the ordinary entry again.
     sel, cmd = report(os.path.join(a.out, "L1-b3.log"))
     ok = sel == "vintner-os-2.conf" and cmd is not None and "vintner.variant=" not in cmd and b3.get("entries") == b1.get("entries")
     row("P5", "L1", ok, f"selected {sel!r}, entries {b3.get('entries')}")
+
+    # P9: what a product reads from vintner status: no complaint about vintner's own entries.
+    bad = []
+    for name in ("L1-b1", "L1-b2", "L1-b3"):
+        path = os.path.join(a.out, f"{name}.log")
+        m = re.search(r"^STATUS_JSON:[ \t]*(\{.*\})\s*$", clean(open(path, errors="replace").read()), re.M) if os.path.isfile(path) else None
+        health = json.loads(m.group(1)).get("health", []) if m else ["no STATUS_JSON"]
+        bad += [f"{name}: {h}" for h in health if "/loader/entries" in h or "untracked" in h or "unlisted" in h or "missing files" in h or h == "no STATUS_JSON"]
+    row("P9", "L1", not bad, f"complaints about the entries: {bad}")
 
     # P6: a broken candidate of this layout is counted on its entry and falls back to os-1.
     pre, op2 = load("prep"), load("L2-op")
