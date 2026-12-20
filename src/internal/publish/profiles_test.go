@@ -207,6 +207,45 @@ func TestPublishUnknownLayout(t *testing.T) {
 	}
 }
 
+// The hooks run vintner publish without a flag: /etc/vintner/layout opts in, the
+// flag wins, and anything else is refused rather than guessed at.
+func TestPublishLayoutFile(t *testing.T) {
+	for _, tt := range []struct {
+		file, flag string
+		profiles   bool
+		wantErr    bool
+	}{
+		{"", "", false, false},
+		{"profiles\n", "", true, false},
+		{"profiles\n", "other", false, true},
+		{"other\n", "", false, true},
+	} {
+		rootDir, bs, m := setupTestEnv(t, "uefi")
+		setupKernelFiles(t, rootDir, "abi-2")
+		if tt.file != "" {
+			if err := os.MkdirAll(filepath.Join(rootDir, "etc", "vintner"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(rootDir, LayoutFile), []byte(tt.file), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		o := profileOpts(rootDir, bs, m, "abi-2", profileBuilder{}, &bytes.Buffer{})
+		o.Layout = tt.flag
+		_, err := Publish(context.Background(), o)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("%+v: err = %v", tt, err)
+			continue
+		}
+		if err == nil {
+			_, statErr := os.Stat(filepath.Join(bs, "EFI", "vintner", "vintner-os-2.efi"))
+			if (statErr == nil) != tt.profiles {
+				t.Errorf("%+v: profiles layout = %v", tt, statErr == nil)
+			}
+		}
+	}
+}
+
 func TestSystemdMajor(t *testing.T) {
 	for in, want := range map[string]int{"ukify 257 (257.13-1~deb13u1)\n": 257, "systemd 257 (257.13)": 257, "systemd 256 (256.7)": 256} {
 		if got, err := systemdMajor(in); err != nil || got != want {
