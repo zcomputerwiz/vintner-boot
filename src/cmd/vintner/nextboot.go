@@ -181,6 +181,14 @@ func runNextBoot(args []string, stdout, stderr io.Writer) int {
 			t.Generation, err = nextboot.BootsNext(uefi, inv)
 		}
 	}
+	if err == nil && (t.Kind == nextboot.Generation || t.Kind == nextboot.Variant) {
+		// The entry ID of a generation in layout "profiles" ends in .conf.
+		for _, img := range m.Images {
+			if img.Generation == t.Generation && img.Layout == manifest.LayoutProfiles {
+				t.Profiles = true
+			}
+		}
+	}
 	if err == nil {
 		err = nextboot.Check(m, uefi, inv, t)
 	}

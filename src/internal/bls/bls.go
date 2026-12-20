@@ -45,6 +45,16 @@ func ParseConf(filename string) (Entry, bool) {
 	return parseExt(filename, extConf)
 }
 
+// ParseAny is Parse or ParseConf, whichever the extension says: an entry ID as
+// systemd-boot reports it is the file name of a UKI (.efi) or of a Type #1 entry
+// (.conf).
+func ParseAny(filename string) (Entry, bool) {
+	if e, ok := Parse(filename); ok {
+		return e, true
+	}
+	return ParseConf(filename)
+}
+
 func parseExt(filename, want string) (Entry, bool) {
 	ext := filepath.Ext(filename)
 	if !strings.EqualFold(ext, want) {

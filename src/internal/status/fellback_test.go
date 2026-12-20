@@ -2,7 +2,13 @@
 
 package status
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/zcomputerwiz/vintner-boot/src/internal/efivar"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/manifest"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/state"
+)
 
 func gens(gs ...Generation) []Generation { return gs }
 
@@ -60,5 +66,43 @@ func TestFellBack(t *testing.T) {
 				t.Errorf("fell_back_attempts %v, want %v", b.FellBackAttempts, c.attempts)
 			}
 		})
+	}
+}
+
+// The counter of a generation in layout "profiles" (ADR-0004) is on its Type #1
+// entry, and a booted entry ID or count path names a .conf file.
+func TestCountersOnTypeOneEntries(t *testing.T) {
+	m := &manifest.Manifest{Firmware: "uefi", Images: []manifest.Image{{Generation: 2, Layout: manifest.LayoutProfiles}}}
+	in := Inputs{Manifest: m, IsUEFI: true, View: &state.View{
+		UEFIFiles:  map[string]string{},
+		EntryFiles: map[string]string{"vintner-os-2+1-2.conf": "h", "vintner_variant-os-2-safe.conf": "h"},
+	}}
+	if l := triesLeft(in, 2); l == nil || *l != 1 {
+		t.Errorf("triesLeft = %v, want 1", l)
+	}
+	if f := ordinaryFailedUEFI(in, 2); f == nil || *f != 2 {
+		t.Errorf("ordinaryFailedUEFI = %v, want 2", f)
+	}
+
+	dir := t.TempDir()
+	if err := efivar.SetString(dir, "LoaderEntrySelected", efivar.LoaderInfo, 0, "vintner-os-2.conf"); err != nil {
+		t.Fatal(err)
+	}
+	if err := efivar.SetString(dir, "LoaderBootCountPath", efivar.LoaderInfo, 0, `\loader\entries\vintner-os-2+1-2.conf`); err != nil {
+		t.Fatal(err)
+	}
+	in.EfivarsDir = dir
+	b := bootedUEFI(in)
+	if b.Kind != KindGeneration || b.Generation == nil || *b.Generation != 2 || b.FailedAttempts == nil || *b.FailedAttempts != 1 {
+		t.Errorf("booted = %+v", b)
+	}
+
+	if err := efivar.SetString(dir, "LoaderEntrySelected", efivar.LoaderInfo, 0, "vintner_variant-os-2-safe.conf"); err != nil {
+		t.Fatal(err)
+	}
+	efivar.Delete(dir, "LoaderBootCountPath", efivar.LoaderInfo)
+	b = bootedUEFI(in)
+	if b.Kind != KindVariant || b.Variant != "safe" || b.FailedAttempts == nil || *b.FailedAttempts != 2 {
+		t.Errorf("booted variant = %+v", b)
 	}
 }

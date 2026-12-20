@@ -1271,3 +1271,64 @@ func TestBlessRecoveryBWritesNothing(t *testing.T) {
 		t.Errorf("recovery B changed boot storage: %v", entries)
 	}
 }
+
+// Layout "profiles" (ADR-0004): the counter is on the Type #1 entry, so bless
+// re-arms the .conf file, whether the loader counted the boot (LoaderBootCountPath)
+// or it did not (only LoaderEntrySelected).
+func TestBlessUEFIProfilesLayout(t *testing.T) {
+	for name, set := range map[string]func(t *testing.T, efivarsDir string){
+		"counted": func(t *testing.T, d string) {
+			if err := efivar.SetString(d, "LoaderBootCountPath", efivar.LoaderInfo, 0, "\\loader\\entries\\vintner-os-3+0-1.conf"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"uncounted": func(t *testing.T, d string) {
+			if err := efivar.SetString(d, "LoaderEntrySelected", efivar.LoaderInfo, 0, "vintner-os-3.conf"); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := loadExampleManifest(t)
+			h := strings.Repeat("a", 64)
+			m.Images[0].Layout = manifest.LayoutProfiles
+			m.Images[0].UEFI.ConfSHA256 = h
+			bootStorage, efivarsDir := setupTestEnv(t, true, &m)
+			stateDir := filepath.Join(bootStorage, "vintner", "state")
+			entDir := filepath.Join(bootStorage, "loader", "entries")
+			profDir := filepath.Join(bootStorage, "EFI", "vintner")
+			for _, d := range []string{entDir, profDir} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			conf := "vintner-os-3+0-1.conf"
+			if name == "uncounted" {
+				conf = "vintner-os-3.conf"
+			}
+			for _, f := range []string{filepath.Join(entDir, conf), filepath.Join(entDir, "vintner_variant-os-3-safe.conf"), filepath.Join(profDir, "vintner-os-3.efi")} {
+				if err := os.WriteFile(f, []byte("dummy"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set(t, efivarsDir)
+
+			cmdBless([]string{"--boot-storage", bootStorage, "--efivars", efivarsDir})
+
+			var got []string
+			des, _ := os.ReadDir(entDir)
+			for _, de := range des {
+				got = append(got, de.Name())
+			}
+			if strings.Join(got, " ") != "vintner-os-3+3-0.conf vintner_variant-os-3-safe.conf" {
+				t.Errorf("entries after bless: %v", got)
+			}
+			if _, err := os.Stat(filepath.Join(profDir, "vintner-os-3.efi")); err != nil {
+				t.Errorf("the UKI was touched: %v", err)
+			}
+			if img := getManifestGen(t, stateDir, 3); img.State != "GOOD" {
+				t.Errorf("state %s, want GOOD", img.State)
+			}
+		})
+	}
+}
