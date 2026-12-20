@@ -1529,3 +1529,57 @@ func TestPublishRemovesWhatGCWouldRemoveWhenShortOfRoom(t *testing.T) {
 		t.Errorf("stderr should say why generation 1 went early: %s", errOut.String())
 	}
 }
+
+// Garbage collection of an image of layout "profiles" (ADR-0004) removes its
+// multi-profile UKI and every one of its Type #1 entries, the counted one under
+// any counter (two can exist after a torn rename on FAT) and the variants', and
+// leaves the entries and UKIs of other generations and files that are not ours.
+func TestGarbageCollectionRemovesProfileLayoutFiles(t *testing.T) {
+	rootDir, bootStorageDir, m := setupTestEnv(t, "uefi")
+	stateDir := filepath.Join(bootStorageDir, "vintner", "state")
+	m.Retain = 2
+	h := strings.Repeat("0", 64)
+	m.Images[0].State = "FAILED"
+	m.Images[0].Layout = manifest.LayoutProfiles
+	m.Images[0].UEFI = &manifest.UEFIFile{Entry: "vintner-os-1", SHA256: h, Size: 1, ConfSHA256: h}
+	uefi := func(g int) *manifest.UEFIFile {
+		return &manifest.UEFIFile{Entry: fmt.Sprintf("vintner-os-%d", g), SHA256: h, Size: 1}
+	}
+	m.Images = append(m.Images,
+		manifest.Image{Generation: 2, State: "GOOD", Kernel: manifest.Kernel{ABI: "abi-2"}, Created: "2026-10-16T00:00:00Z", Cmdline: m.Images[0].Cmdline, UEFI: uefi(2)},
+		manifest.Image{Generation: 3, State: "GOOD", Kernel: manifest.Kernel{ABI: "abi-3"}, Created: "2026-10-17T00:00:00Z", Cmdline: m.Images[0].Cmdline, UEFI: uefi(3)})
+	m.NextGeneration = 4
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := manifest.Save(stateDir, m); err != nil {
+		t.Fatal(err)
+	}
+	profDir := filepath.Join(bootStorageDir, "EFI", "vintner")
+	entDir := filepath.Join(bootStorageDir, "loader", "entries")
+	for _, d := range []string{profDir, entDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := []string{"EFI/vintner/vintner-os-1.efi", "loader/entries/vintner-os-1+0-3.conf", "loader/entries/vintner-os-1+3-0.conf", "loader/entries/vintner_variant-os-1-safe.conf"}
+	kept := []string{"EFI/vintner/vintner-os-10.efi", "loader/entries/vintner-os-10+3-0.conf", "loader/entries/vintner_variant-os-10-safe.conf", "loader/entries/other.conf"}
+	for _, f := range append(append([]string{}, gone...), kept...) {
+		if err := os.WriteFile(filepath.Join(bootStorageDir, f), []byte(f), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := finishPublish(io.Discard, io.Discard, m, stateDir, bootStorageDir, rootDir, 3, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range gone {
+		if _, err := os.Stat(filepath.Join(bootStorageDir, f)); !os.IsNotExist(err) {
+			t.Errorf("%s was not removed", f)
+		}
+	}
+	for _, f := range kept {
+		if _, err := os.Stat(filepath.Join(bootStorageDir, f)); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+}
