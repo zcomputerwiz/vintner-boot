@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/zcomputerwiz/vintner-boot/src/internal/atomicfile"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/kcmdline"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/publish"
 )
@@ -198,34 +199,14 @@ func runCmdline(args []string, stdout, stderr io.Writer) int {
 	return cmdlineUsage
 }
 
-// writeFileAtomic replaces path with data: a temporary file in the same
-// directory, synced, then renamed over it.
+// writeFileAtomic replaces path with data, durably (atomicfile.Write: a power
+// cut after the command must not leave the published entry and this file
+// disagreeing).
 func writeFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".cmdline-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return atomicfile.Write(path, data, 0o644)
 }
 
 // restoreFile puts the file back as it was, or removes it if it did not exist.
