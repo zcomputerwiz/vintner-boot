@@ -29,6 +29,12 @@ import (
 type View struct {
 	// UEFIFiles maps a file name in /EFI/Linux/ to its SHA-256.
 	UEFIFiles map[string]string
+	// ProfileUKIs maps a file name in /EFI/vintner/ (the multi-profile UKIs of
+	// layout "profiles", ADR-0004) to its SHA-256.
+	ProfileUKIs map[string]string
+	// EntryFiles maps a file name in /loader/entries/ to its SHA-256: the Type #1
+	// entries of layout "profiles". LoaderEntries lists the same names.
+	EntryFiles map[string]string
 	// BIOSDirs maps a slot directory name in /vintner/bios/ (os-<gen>) to its
 	// files' SHA-256 by file name.
 	BIOSDirs map[string]map[string]string
@@ -48,7 +54,8 @@ type View struct {
 // Scan builds a View from a mounted boot storage directory.
 // A missing directory is an empty set, not an error.
 func Scan(bootStorage string) (*View, error) {
-	v := &View{UEFIFiles: map[string]string{}, BIOSDirs: map[string]map[string]string{}}
+	v := &View{UEFIFiles: map[string]string{}, ProfileUKIs: map[string]string{}, EntryFiles: map[string]string{},
+		BIOSDirs: map[string]map[string]string{}}
 
 	efiDir := filepath.Join(bootStorage, "EFI", "Linux")
 	entries, err := readDir(efiDir)
@@ -63,6 +70,18 @@ func Scan(bootStorage string) (*View, error) {
 		}
 	}
 
+	profDir := filepath.Join(bootStorage, "EFI", "vintner")
+	if entries, err = readDir(profDir); err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			if v.ProfileUKIs[e.Name()], err = fileSHA256(filepath.Join(profDir, e.Name())); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	entriesDir := filepath.Join(bootStorage, "loader", "entries")
 	entries, err = readDir(entriesDir)
 	if err != nil {
@@ -71,6 +90,9 @@ func Scan(bootStorage string) (*View, error) {
 	for _, e := range entries {
 		if !e.IsDir() {
 			v.LoaderEntries = append(v.LoaderEntries, e.Name())
+			if v.EntryFiles[e.Name()], err = fileSHA256(filepath.Join(entriesDir, e.Name())); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -196,12 +218,47 @@ func (v *View) uefiFile(stem string) (bls.Entry, string, bool) {
 	return bls.Entry{}, "", false
 }
 
+// confFile returns the Type #1 entry in /loader/entries/ for stem, with any counter.
+func (v *View) confFile(stem string) (bls.Entry, string, bool) {
+	for f := range v.EntryFiles {
+		if e, ok := bls.ParseConf(f); ok && e.Stem == stem {
+			return e, f, true
+		}
+	}
+	return bls.Entry{}, "", false
+}
+
+// profilesPlace reports, for an image of layout "profiles", whether its
+// multi-profile UKI and its entry (the counted one, and one per variant) are
+// present (any: the UKI or the image's entry; all: every file) and whether all
+// of them match their records.
+func (v *View) profilesPlace(img manifest.Image) (any, all, verify bool) {
+	stem := "vintner-os-" + strconv.Itoa(img.Generation)
+	all, verify = true, img.UEFI != nil
+	sha, ukiOK := v.ProfileUKIs[stem+".efi"]
+	_, cf, confOK := v.confFile(stem)
+	any = ukiOK || confOK
+	all = ukiOK && confOK
+	verify = verify && ukiOK && confOK && sha == img.UEFI.SHA256 && v.EntryFiles[cf] == img.UEFI.ConfSHA256
+	for _, vr := range img.Variants {
+		_, f, ok := v.confFile(bls.VariantStem(img.Generation, vr.ID))
+		all = all && ok
+		verify = verify && ok && v.EntryFiles[f] == vr.ConfSHA256
+	}
+	return any, all, verify
+}
+
 // inPlace reports whether any and all of img's final files are present, and
 // whether all of them verify. For BIOS, verifying also needs the generation in
 // VINTNER_ORDER and a counter set, as the STAGED to TRYING transition writes.
 func (v *View) inPlace(img manifest.Image, uefi, bios bool) (anyPresent, allPresent, verifies, filesVerify bool) {
 	allPresent, verifies = true, true
-	if uefi {
+	if uefi && img.Layout == manifest.LayoutProfiles {
+		a, all, ok := v.profilesPlace(img)
+		anyPresent = anyPresent || a
+		allPresent = allPresent && all
+		verifies = verifies && ok
+	} else if uefi {
 		_, f, ok := v.uefiFile("vintner-os-" + strconv.Itoa(img.Generation))
 		anyPresent = anyPresent || ok
 		allPresent = allPresent && ok
@@ -230,6 +287,10 @@ func (v *View) inPlace(img manifest.Image, uefi, bios bool) (anyPresent, allPres
 func (v *View) uefiVerifies(img manifest.Image, uefi bool) bool {
 	if !uefi {
 		return true
+	}
+	if img.Layout == manifest.LayoutProfiles {
+		_, _, ok := v.profilesPlace(img)
+		return ok
 	}
 	_, f, ok := v.uefiFile("vintner-os-" + strconv.Itoa(img.Generation))
 	_, varsVerify := v.variantFiles(img)
@@ -296,6 +357,30 @@ func Reconcile(m *manifest.Manifest, v *View) (actions []Action, reports []strin
 
 	// Rule 3: vintner-os-* files without a record.
 	if uefi {
+		profiles := func(g int) bool {
+			for _, img := range m.Images {
+				if img.Generation == g {
+					return img.Layout == manifest.LayoutProfiles
+				}
+			}
+			return false
+		}
+		for _, f := range sortedKeys(v.ProfileUKIs) {
+			if g, ok := bls.IsVintnerOrdinary(strings.TrimSuffix(f, ".efi")); !ok || !known[g] || !profiles(g) {
+				reports = append(reports, "untracked uefi file EFI/vintner/"+f)
+			}
+		}
+		for _, f := range sortedKeys(v.EntryFiles) {
+			e, ok := bls.ParseConf(f)
+			if !ok {
+				continue
+			}
+			if g, ok := bls.IsVintnerOrdinary(e.Stem); ok && !(known[g] && profiles(g)) {
+				reports = append(reports, "untracked boot entry "+f)
+			} else if g, id, ok := bls.IsVintnerVariant(e.Stem); ok && !(hasVariant(m, g, id) && profiles(g)) {
+				reports = append(reports, "untracked boot entry "+f)
+			}
+		}
 		for _, f := range sortedKeys(v.UEFIFiles) {
 			if e, ok := bls.Parse(f); ok {
 				if g, ok := bls.IsVintnerOrdinary(e.Stem); ok && !known[g] {
@@ -344,7 +429,7 @@ func Reconcile(m *manifest.Manifest, v *View) (actions []Action, reports []strin
 				if s := bls.VariantStem(g, vr.ID) + ".efi"; staging[s] {
 					actions = append(actions, Action{Type: "remove_staging", Name: s})
 				}
-				if uefi {
+				if uefi && img.Layout != manifest.LayoutProfiles {
 					if _, f, ok := v.uefiFile(bls.VariantStem(g, vr.ID)); ok {
 						actions = append(actions, Action{Type: "remove_efi", Name: f})
 					}
@@ -357,7 +442,12 @@ func Reconcile(m *manifest.Manifest, v *View) (actions []Action, reports []strin
 			reports = append(reports, fmt.Sprintf("missing files for generation %d", g))
 		}
 		if !armed && (img.State == "TRYING" || img.State == "GOOD") { // rule 5
-			if e, _, ok := v.uefiFile("vintner-os-" + strconv.Itoa(g)); uefi && ok && e.Bad() {
+			if img.Layout == manifest.LayoutProfiles {
+				// The counter of this layout is on the image's entry, not on a UKI.
+				if e, _, ok := v.confFile("vintner-os-" + strconv.Itoa(g)); uefi && ok && e.Bad() {
+					img.State = "FAILED"
+				}
+			} else if e, _, ok := v.uefiFile("vintner-os-" + strconv.Itoa(g)); uefi && ok && e.Bad() {
 				img.State = "FAILED"
 			}
 			if c := v.counter(g); bios && v.GrubEnv != nil {

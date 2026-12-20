@@ -1508,6 +1508,13 @@ func removeGenerations(stdout io.Writer, m *manifest.Manifest, stateDir, bootSto
 				}
 			}
 		}
+		if isUEFI {
+			// Layout "profiles" (ADR-0004): the entries first, so no entry points at a UKI
+			// that is gone, then the multi-profile UKI. Found by name, like the variants above.
+			if err := removeProfileFiles(bootStorageDir, remGen); err != nil {
+				return fmt.Errorf("gc generation %d: %w", remGen, err)
+			}
+		}
 		syscall.Sync() // vfat: make the removals durable before the record goes
 		testpoint.Hit("gc-files-removed")
 
@@ -1523,6 +1530,36 @@ func removeGenerations(stdout io.Writer, m *manifest.Manifest, stateDir, bootSto
 		}
 		testpoint.Hit("gc-record-removed")
 		fmt.Fprintf(stdout, "vintner publish: removed generation %d\n", remGen)
+	}
+	return nil
+}
+
+// removeProfileFiles deletes the files of generation gen in layout "profiles":
+// its Type #1 entries (the counted one, whatever its counter, and its variants')
+// from /loader/entries, then its multi-profile UKI from /EFI/vintner. Entries go
+// first so that the loader never lists an entry whose UKI is gone. Missing
+// directories and files are not an error.
+func removeProfileFiles(bootStorageDir string, gen int) error {
+	stem := fmt.Sprintf("vintner-os-%d", gen)
+	entriesDir := filepath.Join(bootStorageDir, "loader", "entries")
+	des, err := os.ReadDir(entriesDir)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("read %s: %w", entriesDir, err)
+	}
+	for _, de := range des {
+		pe, ok := bls.ParseConf(de.Name())
+		if !ok {
+			continue
+		}
+		vg, _, isVar := bls.IsVintnerVariant(pe.Stem)
+		if pe.Stem == stem || (!pe.Counted && isVar && vg == gen) {
+			if err := os.Remove(filepath.Join(entriesDir, de.Name())); err != nil {
+				return fmt.Errorf("remove %s: %w", de.Name(), err)
+			}
+		}
+	}
+	if err := os.Remove(filepath.Join(bootStorageDir, "EFI", "vintner", stem+".efi")); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove %s.efi: %w", stem, err)
 	}
 	return nil
 }

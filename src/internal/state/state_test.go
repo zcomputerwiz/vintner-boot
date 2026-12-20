@@ -759,3 +759,90 @@ func TestMachineIDReport(t *testing.T) {
 		t.Errorf("report %q does not say what it is", got)
 	}
 }
+
+// profilesImg is an image of layout "profiles" (ADR-0004) with one variant.
+func profilesImg(g int, state string) manifest.Image {
+	return manifest.Image{Generation: g, State: state, Layout: manifest.LayoutProfiles,
+		UEFI:     &manifest.UEFIFile{Entry: "vintner-os-" + strconv.Itoa(g), SHA256: "uki", ConfSHA256: "conf"},
+		Variants: []manifest.Variant{{ID: "safe", Profile: 1, ConfSHA256: "vconf"}}}
+}
+
+func profilesView(g int, counter string) *View {
+	n := strconv.Itoa(g)
+	return &View{
+		ProfileUKIs: map[string]string{"vintner-os-" + n + ".efi": "uki"},
+		EntryFiles: map[string]string{
+			"vintner-os-" + n + counter + ".conf":    "conf",
+			"vintner_variant-os-" + n + "-safe.conf": "vconf",
+		},
+	}
+}
+
+func TestReconcileProfiles(t *testing.T) {
+	run := func(img manifest.Image, v *View) (*manifest.Manifest, []Action, []string) {
+		m := &manifest.Manifest{Firmware: "uefi", Tries: 3, NextGeneration: 100, Images: []manifest.Image{img}}
+		a, r := Reconcile(m, v)
+		return m, a, r
+	}
+
+	// Rule 1: the UKI and the entries are in place and verify.
+	if m, a, r := run(profilesImg(5, "STAGED"), profilesView(5, "+3-0")); m.Images[0].State != "TRYING" || len(a)+len(r) != 0 {
+		t.Errorf("STAGED that verifies: %v %v %v", m.Images[0].State, a, r)
+	}
+	// An entry that does not match its record does not verify.
+	v := profilesView(5, "+3-0")
+	v.EntryFiles["vintner_variant-os-5-safe.conf"] = "other"
+	if m, _, r := run(profilesImg(5, "STAGED"), v); m.Images[0].State != "STAGED" || len(r) != 1 {
+		t.Errorf("STAGED with a changed variant entry: %v %v", m.Images[0].State, r)
+	}
+	// Rule 5: the counter is on the entry; at zero the image is FAILED.
+	if m, _, _ := run(profilesImg(5, "TRYING"), profilesView(5, "+0-3")); m.Images[0].State != "FAILED" {
+		t.Errorf("counter at zero on the entry: %v", m.Images[0].State)
+	}
+	if m, _, _ := run(profilesImg(5, "TRYING"), profilesView(5, "+1-2")); m.Images[0].State != "TRYING" {
+		t.Errorf("counter above zero: %v", m.Images[0].State)
+	}
+	// Rule 4: a missing UKI.
+	v = profilesView(5, "+3-0")
+	delete(v.ProfileUKIs, "vintner-os-5.efi")
+	if _, _, r := run(profilesImg(5, "GOOD"), v); len(r) != 1 || r[0] != "missing files for generation 5" {
+		t.Errorf("missing UKI: %v", r)
+	}
+	// A STAGED record with only its UKI in place is reported, as for the original layout.
+	v = &View{ProfileUKIs: map[string]string{"vintner-os-5.efi": "uki"}}
+	if m, a, r := run(profilesImg(5, "STAGED"), v); m.Images[0].State != "STAGED" || len(a) != 0 || len(r) != 1 {
+		t.Errorf("partial publish: %v %v %v", m.Images[0].State, a, r)
+	}
+	// Rule 3: files without a record, and files of the other layout, are reported.
+	v = profilesView(5, "+3-0")
+	v.ProfileUKIs["vintner-os-9.efi"] = "x"
+	v.EntryFiles["vintner-os-9+3-0.conf"] = "x"
+	v.EntryFiles["vintner_variant-os-5-video.conf"] = "x"
+	v.EntryFiles["other.conf"] = "x" // not ours
+	_, _, r := run(profilesImg(5, "GOOD"), v)
+	want := []string{"untracked uefi file EFI/vintner/vintner-os-9.efi", "untracked boot entry vintner-os-9+3-0.conf", "untracked boot entry vintner_variant-os-5-video.conf"}
+	if !reflect.DeepEqual(r, want) {
+		t.Errorf("untracked = %q, want %q", r, want)
+	}
+	// An image of the original layout does not see the new places.
+	m := &manifest.Manifest{Firmware: "uefi", Tries: 3, NextGeneration: 100, Images: []manifest.Image{uefiImg(5, "GOOD")}}
+	if _, r := Reconcile(m, &View{UEFIFiles: map[string]string{"vintner-os-5+3-0.efi": "h"}}); len(r) != 0 {
+		t.Errorf("original layout: %v", r)
+	}
+}
+
+func TestScanProfileFiles(t *testing.T) {
+	bs := t.TempDir()
+	for _, p := range []string{"EFI/vintner/vintner-os-5.efi", "loader/entries/vintner-os-5+3-0.conf"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(bs, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bs, p), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v, err := Scan(bs)
+	if err != nil || len(v.ProfileUKIs["vintner-os-5.efi"]) != 64 || len(v.EntryFiles["vintner-os-5+3-0.conf"]) != 64 {
+		t.Fatalf("Scan: %+v %v", v, err)
+	}
+}
