@@ -137,6 +137,7 @@ Then run a suite as its CI job does. Most build the recovery image first:
 |---|---|
 | `selection-policy` | `ci/selection-policy/run.sh` |
 | `multi-profile` | `ci/multi-profile/run.sh` |
+| `profiles-uefi` | `recovery/build.sh && ci/profiles/run.sh` |
 | `bios-trial` | `ci/bios-trial/run.sh` |
 | `mok-chain` | `ci/mok-chain/run.sh` |
 | `recovery-smoke` | `recovery/build.sh && recovery/tests/qemu-smoke.sh` |
