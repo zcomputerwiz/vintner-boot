@@ -222,6 +222,25 @@ func (v *View) uefiFile(stem string) (bls.Entry, string, bool) {
 	return bls.Entry{}, "", false
 }
 
+// Counted returns the counted entries of ordinary generation g on boot storage:
+// its UKI in /EFI/Linux (original layout) and its Type #1 entry in
+// /loader/entries (layout "profiles"), whichever there are.
+func (v *View) Counted(g int) []bls.Entry {
+	stem := "vintner-os-" + strconv.Itoa(g)
+	var out []bls.Entry
+	for _, f := range sortedKeys(v.UEFIFiles) {
+		if e, ok := bls.Parse(f); ok && e.Counted && e.Stem == stem {
+			out = append(out, e)
+		}
+	}
+	for _, f := range sortedKeys(v.EntryFiles) {
+		if e, ok := bls.ParseConf(f); ok && e.Counted && e.Stem == stem {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // confFile returns the Type #1 entry in /loader/entries/ for stem, with any counter.
 func (v *View) confFile(stem string) (bls.Entry, string, bool) {
 	for f := range v.EntryFiles {
@@ -688,7 +707,17 @@ func CheckHealth(m *manifest.Manifest, v *View, efivarsDir, secureBootDir string
 		}
 
 		// Foreign entries in /loader/entries/ (Threat Model T5, Architecture §4.1)
+		// The entries of layout "profiles" (ADR-0004) are ours: Reconcile reports the
+		// ones no record owns ("untracked boot entry"), as it does for a UKI.
 		for _, le := range v.LoaderEntries {
+			if e, ok := bls.ParseConf(le); ok {
+				if _, ours := bls.IsVintnerOrdinary(e.Stem); ours {
+					continue
+				}
+				if _, _, ours := bls.IsVintnerVariant(e.Stem); ours {
+					continue
+				}
+			}
 			reports = append(reports, fmt.Sprintf("foreign entry in /loader/entries: %s", le))
 		}
 

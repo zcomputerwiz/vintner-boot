@@ -118,13 +118,15 @@ func cmdBless(args []string) {
 
 		// e.g. \EFI\Linux\vintner-os-42+2-1.efi, or vintner-os-42.efi for LoaderEntrySelected
 		filename := val[strings.LastIndexAny(val, `\/`)+1:]
-		if !strings.HasSuffix(strings.ToLower(filename), ".efi") {
+		if l := strings.ToLower(filename); !strings.HasSuffix(l, ".efi") && !strings.HasSuffix(l, ".conf") {
 			filename += ".efi"
 		}
 
-		parsed, ok := bls.Parse(filename)
+		// A UKI of the original layout carries its counter in its own name; in layout
+		// "profiles" (ADR-0004) the counter is on the Type #1 entry (.conf).
+		parsed, ok := bls.ParseAny(filename)
 		if !ok {
-			fmt.Fprintf(os.Stderr, "vintner bless: not an EFI file: %s\n", filename)
+			fmt.Fprintf(os.Stderr, "vintner bless: not an EFI or boot entry file: %s\n", filename)
 			osExit(1)
 		}
 		stem := parsed.Stem
@@ -146,7 +148,12 @@ func cmdBless(args []string) {
 		}
 
 		efiDir := filepath.Join(*bootStorage, "EFI", "Linux")
-		if err := bls.Rearm(efiDir, stem, m.Tries); err != nil {
+		rearm := bls.Rearm
+		if parsed.Ext == ".conf" {
+			efiDir = filepath.Join(*bootStorage, "loader", "entries")
+			rearm = bls.RearmConf
+		}
+		if err := rearm(efiDir, stem, m.Tries); err != nil {
 			fmt.Fprintf(os.Stderr, "vintner bless: failed to rearm: %v\n", err)
 			osExit(1)
 		}

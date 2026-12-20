@@ -59,6 +59,9 @@ type Target struct {
 	Generation int    // Generation, Variant
 	Variant    string // Variant
 	Timeout    int    // Menu, in seconds
+	// Profiles is set when the generation is in layout "profiles" (ADR-0004): its
+	// entries are Type #1 entries, whose IDs end in .conf, not UKIs.
+	Profiles bool
 }
 
 // Error is a request that cannot be honoured. Code is stable and meant for
@@ -78,10 +81,28 @@ func errf(code, format string, a ...any) error {
 type Inventory struct {
 	// UEFIFiles are the file names in /EFI/Linux/.
 	UEFIFiles []string
+	// ConfFiles are the file names in /loader/entries/ (layout "profiles").
+	ConfFiles []string
 	// BIOSSlots are the slot directories in /vintner/bios/ (os-<gen>, recovery-a).
 	BIOSSlots map[string]bool
 	// Env is the grubenv (BIOS); nil if there is none.
 	Env *grubenv.Env
+}
+
+// entries parses every UKI and Type #1 entry file name the inventory holds.
+func (inv *Inventory) entries() []bls.Entry {
+	var out []bls.Entry
+	for _, name := range inv.UEFIFiles {
+		if e, ok := bls.Parse(name); ok {
+			out = append(out, e)
+		}
+	}
+	for _, name := range inv.ConfFiles {
+		if e, ok := bls.ParseConf(name); ok {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // PreviousGood returns the newest GOOD generation older than the newest
@@ -109,9 +130,8 @@ func PreviousGood(m *manifest.Manifest) (int, error) {
 func BootsNext(uefi bool, inv *Inventory) (int, error) {
 	best := -1
 	if uefi {
-		for _, name := range inv.UEFIFiles {
-			e, ok := bls.Parse(name)
-			if !ok || e.Bad() {
+		for _, e := range inv.entries() {
+			if e.Bad() {
 				continue
 			}
 			if g, ok := bls.IsVintnerOrdinary(e.Stem); ok && g > best {
@@ -146,11 +166,9 @@ func Check(m *manifest.Manifest, uefi bool, inv *Inventory, t Target) error {
 		return nil
 	case Recovery:
 		if uefi {
-			for _, name := range inv.UEFIFiles {
-				if e, ok := bls.Parse(name); ok {
-					if _, ok := bls.IsVintnerRecovery(e.Stem); ok {
-						return nil
-					}
+			for _, e := range inv.entries() {
+				if _, ok := bls.IsVintnerRecovery(e.Stem); ok {
+					return nil
 				}
 			}
 		} else if inv.BIOSSlots["recovery-a"] || inv.BIOSSlots["recovery-b"] {
@@ -182,8 +200,8 @@ func Check(m *manifest.Manifest, uefi bool, inv *Inventory, t Target) error {
 		if t.Kind == Variant {
 			stem = bls.VariantStem(t.Generation, t.Variant)
 		}
-		for _, name := range inv.UEFIFiles {
-			if e, ok := bls.Parse(name); ok && e.Stem == stem {
+		for _, e := range inv.entries() {
+			if e.Stem == stem && (e.Ext == ".conf") == t.Profiles {
 				present = true
 			}
 		}
@@ -204,13 +222,17 @@ func Check(m *manifest.Manifest, uefi bool, inv *Inventory, t Target) error {
 // because a bad entry sorts last. The ID of a counted entry has no counter in it,
 // so "vintner-os-<n>.efi" names the generation whatever its state (ci/selection-policy S19).
 func Entry(t Target) string {
+	ext := ".efi"
+	if t.Profiles {
+		ext = ".conf"
+	}
 	switch t.Kind {
 	case Recovery:
 		return "vintner-recovery-*"
 	case Generation:
-		return fmt.Sprintf("vintner-os-%d.efi", t.Generation)
+		return fmt.Sprintf("vintner-os-%d%s", t.Generation, ext)
 	case Variant:
-		return bls.VariantStem(t.Generation, t.Variant) + ".efi"
+		return bls.VariantStem(t.Generation, t.Variant) + ext
 	}
 	return ""
 }
@@ -287,6 +309,15 @@ func Scan(bootStorage string) (*Inventory, error) {
 	for _, e := range entries {
 		if !e.IsDir() {
 			inv.UEFIFiles = append(inv.UEFIFiles, e.Name())
+		}
+	}
+	entries, err = os.ReadDir(filepath.Join(bootStorage, "loader", "entries"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			inv.ConfFiles = append(inv.ConfFiles, e.Name())
 		}
 	}
 	entries, err = os.ReadDir(filepath.Join(bootStorage, "vintner", "bios"))

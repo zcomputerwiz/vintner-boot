@@ -781,11 +781,12 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 	// view predates the reconcile actions, which touch only staging and grubenv.
 	isBIOS := (m.Firmware == "bios" || m.Firmware == "both")
 	isUEFI := (m.Firmware == "uefi" || m.Firmware == "both")
-	if opts.Layout != "" && opts.Layout != LayoutProfiles {
-		return nil, fmt.Errorf("unknown layout %q", opts.Layout)
+	layout, err := chooseLayout(opts.Layout, rootDir)
+	if err != nil {
+		return nil, err
 	}
 	profilesLayout := false
-	if isUEFI && opts.Layout == LayoutProfiles {
+	if isUEFI && layout == LayoutProfiles {
 		if pb, ok := ukiBuilder.(ProfileBuilder); !ok {
 			fmt.Fprintln(stderr, "vintner publish: layout profiles needs a UKI builder with profile support: publishing one UKI per variant")
 		} else if err := pb.SupportsProfiles(ctx); err != nil {

@@ -340,11 +340,9 @@ func triesLeft(in Inputs, g int) *int {
 	}
 	uefi := in.Manifest.Firmware == "uefi" || in.Manifest.Firmware == "both"
 	if in.IsUEFI && uefi {
-		for name := range in.View.UEFIFiles {
-			if e, ok := bls.Parse(name); ok && e.Stem == "vintner-os-"+strconv.Itoa(g) && e.Counted {
-				left := e.Left
-				return &left
-			}
+		for _, e := range in.View.Counted(g) {
+			left := e.Left
+			return &left
 		}
 		return nil
 	}
@@ -411,17 +409,17 @@ func bootedUEFI(in Inputs) Booted {
 	if name == "" && cerr == nil {
 		name = countPath[strings.LastIndexAny(countPath, `\/`)+1:]
 	}
-	if !strings.HasSuffix(strings.ToLower(name), ".efi") && name != "" {
+	if l := strings.ToLower(name); !strings.HasSuffix(l, ".efi") && !strings.HasSuffix(l, ".conf") && name != "" {
 		name += ".efi"
 	}
-	parsed, ok := bls.Parse(name)
+	parsed, ok := bls.ParseAny(name)
 	if !ok {
 		return b
 	}
 	var counted *bls.Entry
 	if cerr == nil {
 		cp := countPath[strings.LastIndexAny(countPath, `\/`)+1:]
-		if e, ok := bls.Parse(cp); ok && e.Counted && e.Stem == parsed.Stem {
+		if e, ok := bls.ParseAny(cp); ok && e.Counted && e.Stem == parsed.Stem {
 			counted = &e
 		}
 	}
@@ -457,10 +455,8 @@ func ordinaryFailedUEFI(in Inputs, g int) *int {
 	if in.View == nil {
 		return nil
 	}
-	for name := range in.View.UEFIFiles {
-		if e, ok := bls.Parse(name); ok && e.Counted && e.Stem == "vintner-os-"+strconv.Itoa(g) {
-			return failed(e.Done)
-		}
+	for _, e := range in.View.Counted(g) {
+		return failed(e.Done)
 	}
 	return nil
 }

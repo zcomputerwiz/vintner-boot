@@ -1,6 +1,6 @@
 # ADR-0004: one multi-profile UKI per generation, counted on a Type #1 entry
 
-- **Status:** Proposed
+- **Status:** Accepted. Implemented behind an opt-in (`/etc/vintner/layout`); the default flips when the QEMU rows (`ci/profiles`) have passed on every change.
 - **Date:** 2026-12-19
 - **Amends:** [ADR-0003](0003-uefi-entry-naming-and-boot-counting.md) (variants, and where the counter lives); [`docs/variants.md`](../variants.md)
 - **Evidence:** [`ci/multi-profile`](../../ci/multi-profile/README.md), run on Debian 13's systemd-boot 257.13 and `ukify`; a static review against the systemd v257 sources by the WineExplorer Orchestrator session and Codex

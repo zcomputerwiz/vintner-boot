@@ -26,6 +26,26 @@ import (
 // LayoutProfiles is the value of Options.Layout that publishes in that layout.
 const LayoutProfiles = manifest.LayoutProfiles
 
+// LayoutFile is where the product (or the installer) opts in to a layout for the
+// hooks and services that run `vintner publish` without a flag: one word,
+// "profiles" or "" (the original layout, the default). The --layout flag wins.
+const LayoutFile = "etc/vintner/layout"
+
+func chooseLayout(flag, rootDir string) (string, error) {
+	layout := flag
+	if layout == "" {
+		data, err := os.ReadFile(filepath.Join(rootDir, LayoutFile))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("read /%s: %w", LayoutFile, err)
+		}
+		layout = strings.TrimSpace(string(data))
+	}
+	if layout != "" && layout != LayoutProfiles {
+		return "", fmt.Errorf("unknown layout %q", layout)
+	}
+	return layout, nil
+}
+
 // minProfilesSystemd is the first systemd (ukify and the stub) with profiles.
 const minProfilesSystemd = 257
 

@@ -40,6 +40,8 @@ The publisher and the health service compare the manifest with boot storage befo
 - **A `STAGED` record with files in its final place that do not verify** is reported and left alone. For BIOS, verifying includes the generation being in `VINTNER_ORDER` with its counter set.
 - **On BIOS, only a counter of exactly `0` is at zero.** An unset or malformed counter, or an unreadable `grubenv`, is reported and changes nothing.
 
+**Layout `profiles`** ([ADR-0004](../docs/adr/0004-multi-profile-uki-and-type1-counter.md)) moves the places and keeps the rules. The image's files are the multi-profile UKI `/EFI/vintner/vintner-os-<g>.efi`, its counted Type #1 entry `/loader/entries/vintner-os-<g>+<left>-<done>.conf` and one uncounted entry `vintner_variant-os-<g>-<id>.conf` per variant. The counter is the one on the **entry**, so a counter at zero is `+0-<n>.conf`. The counted entry is the one the publisher writes last and the one that makes the image exist: a `STAGED` record without it has its UKI and variant entries removed (rule 2); with all files in place and matching `sha256` and `conf_sha256` it becomes `TRYING`. Files in `/EFI/vintner/` or entries named `vintner-os-*` or `vintner_variant-os-*` that no record of this layout lists are reported and left alone. Garbage collection removes a generation's entries (any counter), then its UKI.
+
 Staging names: generation `g` stages its UKI as `/vintner/staging/vintner-os-<g>.efi` and its BIOS slot as the directory `/vintner/staging/os-<g>/`. `vintner reconcile` implements these rules (`src/internal/state`).
 
 ## Garbage collection
