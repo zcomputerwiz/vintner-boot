@@ -29,6 +29,12 @@ run_qemu() {
 			-drive "if=pflash,format=raw,unit=1,file=$vars_path")
 	fi
 
+	# RUN_QEMU_DEBUGCON=1 adds QEMU's isa-debugcon (port 0xe9) logging to "$logfile.dbg":
+	# the testpoints write there, and the line survives the reset that follows.
+	if [ -n "${RUN_QEMU_DEBUGCON:-}" ]; then
+		fwargs+=(-chardev "file,id=dbg,path=$logfile.dbg" -device "isa-debugcon,iobase=0xe9,chardev=dbg")
+	fi
+
 	RUN_QEMU_STOPPED=0
 	timeout "$timeout_secs" qemu-system-x86_64 \
 		-machine "q35,accel=$ACCEL" \
