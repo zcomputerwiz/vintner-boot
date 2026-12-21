@@ -42,7 +42,7 @@ The layout is `profiles` unless the product says otherwise. `/etc/vintner/layout
 
 - `profiles` needs `ukify` from systemd 257. With an older one the publisher says so on stderr and publishes `separate`.
 - **Upgrading:** existing generations keep their layout and stay bootable, and both layouts can be on one machine. Upgrading vintner alone publishes nothing: the next real change (a kernel, an initramfs, the command line, a variant) is published in `profiles`. A layout that is named in the file or by the flag is a change by itself and is published at once.
-- **Recovery images installed before the layout existed** hold a vintner that refuses a manifest with a `layout` field. They still boot, but recovery A cannot re-arm its own counter, so after its tries are used recovery B takes over. A product that cannot reinstall such a machine keeps it on `separate`.
+- **Recovery images installed before the layout existed** (vintner before 2026-12-19) hold a vintner that refuses a manifest with a `layout` field, on UEFI and, on firmware `both`, on BIOS too. They still boot, but `vintner bless --recovery a` fails there (tested with the old binary: `no valid copy`), so recovery A does not get its tries back, and once they are used recovery B takes over. Reinstall such a machine, or keep it on `separate`. A recovery image from this version on re-arms itself whatever fields a newer manifest has.
 
 ## A variant boot changes nothing (D-D)
 

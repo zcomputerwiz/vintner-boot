@@ -142,14 +142,15 @@ type Recovery struct {
 	BIOS    *BIOSFiles `json:"bios,omitempty"`
 }
 
-func readCopy(path string) (*Manifest, error) {
+// readJSON returns the JSON line of a manifest copy whose hash line matches it.
+func readJSON(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	lines := strings.SplitN(string(data), "\n", 3)
 	if len(lines) < 2 {
-		return nil, errors.New("invalid format: less than 2 lines")
+		return "", errors.New("invalid format: less than 2 lines")
 	}
 
 	jsonLine := lines[0]
@@ -158,7 +159,40 @@ func readCopy(path string) (*Manifest, error) {
 	hash := sha256.Sum256([]byte(jsonLine))
 	expectedHash := hex.EncodeToString(hash[:])
 	if hashLine != expectedHash {
-		return nil, fmt.Errorf("hash mismatch: expected %s, got %s", expectedHash, hashLine)
+		return "", fmt.Errorf("hash mismatch: expected %s, got %s", expectedHash, hashLine)
+	}
+	return jsonLine, nil
+}
+
+// LoadTries returns only the number of tries, from the newest copy whose hash is
+// right, whatever else the manifest holds. A recovery image is not replaced when
+// the installed vintner is upgraded, so the manifest it meets can have fields it
+// does not know, which Load refuses; it must be able to re-arm itself all the same.
+func LoadTries(stateDir string) (int, error) {
+	tries, seq := 0, int64(-1)
+	for _, c := range []string{"manifest-a", "manifest-b"} {
+		line, err := readJSON(filepath.Join(stateDir, c))
+		if err != nil {
+			continue
+		}
+		var m struct {
+			Seq   int64 `json:"seq"`
+			Tries int   `json:"tries"`
+		}
+		if json.Unmarshal([]byte(line), &m) == nil && m.Tries >= 1 && m.Tries <= 9 && m.Seq > seq {
+			tries, seq = m.Tries, m.Seq
+		}
+	}
+	if seq < 0 {
+		return 0, ErrNoValidCopy
+	}
+	return tries, nil
+}
+
+func readCopy(path string) (*Manifest, error) {
+	jsonLine, err := readJSON(path)
+	if err != nil {
+		return nil, err
 	}
 
 	dec := json.NewDecoder(strings.NewReader(jsonLine))
