@@ -34,8 +34,8 @@ vintner next-boot [--json] clear
 | Target | Value |
 |---|---|
 | `recovery` | `vintner-recovery-*` |
-| `generation <n>` | `vintner-os-<n>.efi`: the ID of a counted entry has no counter in it |
-| `variant <id>` | `vintner_variant-os-<gen>-<id>.efi` |
+| `generation <n>` | `vintner-os-<n>.conf` (`.efi` for a generation in layout `separate`): the ID of a counted entry has no counter in it |
+| `variant <id>` | `vintner_variant-os-<gen>-<id>.conf` (`.efi` in layout `separate`) |
 | `menu` | `LoaderConfigTimeoutOneShot` = the seconds; no `LoaderEntryOneShot` |
 
 `ci/selection-policy` proves the patterns on the real systemd-boot.

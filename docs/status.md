@@ -44,7 +44,7 @@ Flags: `--boot-storage`, `--state-dir`, `--efivars`, `--cmdline`, `--sig-enforce
     "kind": "generation",        // generation, variant, recovery or unknown
     "generation": 3, "variant": "", "slot": "",
     "failed_attempts": 0,
-    "entry": "vintner-os-3.efi",
+    "entry": "vintner-os-3.conf",
     "is_newest_good": false,
     "fell_back": false,          // null unless kind is generation or variant
     "fell_back_from": null,
@@ -65,7 +65,7 @@ Flags: `--boot-storage`, `--state-dir`, `--efivars`, `--cmdline`, `--sig-enforce
 
 ## How the booted image is found
 
-- **UEFI.** `LoaderEntrySelected` names the entry (`vintner-os-3.efi`, `vintner_variant-os-3-safe.efi`, `vintner-recovery-a.efi`). `LoaderBootCountPath` holds the counted name (`vintner-os-3+1-2.efi`: one try left, two done, this boot included), so `failed_attempts` is the done count minus one.
+- **UEFI.** `LoaderEntrySelected` names the entry (`vintner-os-3.conf`, `vintner_variant-os-3-safe.conf`, or the same with `.efi` for a generation in layout `separate`; `vintner-recovery-a.efi`). `LoaderBootCountPath` holds the counted name (`vintner-os-3+1-2.conf`: one try left, two done, this boot included), so `failed_attempts` is the done count minus one.
 - **BIOS.** `grub.cfg` adds `vintner.image=<dir>` to the command line of every image it boots (`os-3`, `recovery-a`, `recovery-b`), and a variant adds its own `vintner.variant=<id>`. The kernel therefore tells the image even after the bless service cleared `VINTNER_BOOTED`. A loader payload from before the token falls back to `VINTNER_BOOTED`, which names the image until bless. `failed_attempts` is the tries minus the counter's `x` count, minus one while the boot is still unblessed. `ci/bios-trial` rows B23 to B25 prove the token on GRUB.
 
 Existing BIOS installations need a refreshed loader payload to get the token.

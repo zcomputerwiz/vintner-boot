@@ -24,27 +24,42 @@ import (
 // The multi-profile layout of ADR-0004: one UKI per generation with a profile
 // per variant, and Type #1 entries that point at it and carry the boot counter.
 
-// LayoutProfiles is the value of Options.Layout that publishes in that layout.
+// LayoutProfiles is the value of Options.Layout that publishes in that layout,
+// the default.
 const LayoutProfiles = manifest.LayoutProfiles
 
-// LayoutFile is where the product (or the installer) opts in to a layout for the
+// LayoutSeparate is the value of Options.Layout that keeps the original layout of
+// ADR-0003, one counted UKI per generation and one more UKI per variant. The
+// manifest records that layout as "" (Image.Layout), as it always has.
+const LayoutSeparate = "separate"
+
+// LayoutFile is where the product (or the installer) chooses a layout for the
 // hooks and services that run `vintner publish` without a flag: one word,
-// "profiles" or "" (the original layout, the default). The --layout flag wins.
+// "profiles" or "separate". The --layout flag wins; without either, and with an
+// empty file, the layout is "profiles".
 const LayoutFile = "etc/vintner/layout"
 
-func chooseLayout(flag, rootDir string) (string, error) {
-	layout := flag
+// ValidLayout says whether s names a UEFI layout.
+func ValidLayout(s string) bool { return s == LayoutProfiles || s == LayoutSeparate }
+
+// chooseLayout returns the layout to publish in, and whether the product chose it
+// (by flag or file) rather than getting the default.
+func chooseLayout(flag, rootDir string) (layout string, chosen bool, err error) {
+	layout = flag
 	if layout == "" {
 		data, err := os.ReadFile(filepath.Join(rootDir, LayoutFile))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("read /%s: %w", LayoutFile, err)
+			return "", false, fmt.Errorf("read /%s: %w", LayoutFile, err)
 		}
 		layout = strings.TrimSpace(string(data))
 	}
-	if layout != "" && layout != LayoutProfiles {
-		return "", fmt.Errorf("unknown layout %q", layout)
+	if layout == "" {
+		return LayoutProfiles, false, nil
 	}
-	return layout, nil
+	if !ValidLayout(layout) {
+		return "", false, fmt.Errorf("unknown layout %q (%q or %q)", layout, LayoutProfiles, LayoutSeparate)
+	}
+	return layout, true, nil
 }
 
 // minProfilesSystemd is the first systemd (ukify and the stub) with profiles.

@@ -272,6 +272,11 @@ fi
 # VINTNER_INSTALL_ARGS: extra `vintner install` options a row needs, for example
 # "--secure-boot A --secure-boot-enrolled"; word-split on purpose.
 VINTNER_INSTALL_ARGS="${VINTNER_INSTALL_ARGS:-}"
+# VINTNER_LAYOUT: the UEFI layout (ADR-0004). Most rows rebuild or read generation 1 by
+# its file name in the original layout, so "separate" is the default here; a row that
+# sets it to the empty string gets what a product gets, the default of vintner itself.
+VINTNER_LAYOUT="${VINTNER_LAYOUT-separate}"
+[ -z "$VINTNER_LAYOUT" ] || VINTNER_INSTALL_ARGS="--layout $VINTNER_LAYOUT $VINTNER_INSTALL_ARGS"
 INSTALL_RC=0
 if [ "$PKG_RC" -eq 0 ]; then
 	echo "=== vintner install ==="
@@ -408,7 +413,12 @@ LOOP=""
 # Copies of what the installer published, for the rows that rebuild or alter generation 1
 # (os-1's boot-storage files and its UKI).
 mcopy -n -i "$DISK@@$BS_OFFSET" ::/vintner/bios/os-1/slot.cfg "$OUT/os1-slot.cfg"
-mcopy -n -i "$DISK@@$BS_OFFSET" ::/EFI/Linux/vintner-os-1+3-0.efi "$OUT/vintner-os-1+3-0.efi"
+if [ "$VINTNER_LAYOUT" = separate ]; then
+	mcopy -n -i "$DISK@@$BS_OFFSET" ::/EFI/Linux/vintner-os-1+3-0.efi "$OUT/vintner-os-1+3-0.efi"
+else
+	mcopy -n -i "$DISK@@$BS_OFFSET" ::/EFI/vintner/vintner-os-1.efi "$OUT/vintner-os-1.efi"
+	mcopy -n -i "$DISK@@$BS_OFFSET" ::/loader/entries/vintner-os-1+3-0.conf "$OUT/vintner-os-1+3-0.conf"
+fi
 
 # Setup OVMF vars
 CODE_FD=""

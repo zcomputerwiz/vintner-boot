@@ -53,7 +53,7 @@ trap cleanup EXIT
 # --- 1. Base image build via shared library ---------------------------------
 echo "=== Step 1: Building base disk with splash cmdline ($FIRMWARE) ==="
 export VINTNER_EXTRA_CMDLINE='quiet splash vt.global_cursor_default=0 bgrt_disable plymouth.ignore-serial-consoles plymouth.debug=stream:/run/plymouth-debug.log'
-./ci/lib/vintner-base.sh "$FIRMWARE" "$OUT"
+VINTNER_LAYOUT="" ./ci/lib/vintner-base.sh "$FIRMWARE" "$OUT"
 # shellcheck source=/dev/null # written by vintner-base.sh
 . "$OUT/base.env"
 

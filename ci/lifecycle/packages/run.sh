@@ -48,7 +48,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-./ci/lib/vintner-base.sh "$FIRMWARE" "$OUT"
+VINTNER_LAYOUT="" ./ci/lib/vintner-base.sh "$FIRMWARE" "$OUT"
 # shellcheck source=/dev/null # written by vintner-base.sh
 . "$OUT/base.env"
 . ci/lib/vintner-qemu.sh

@@ -47,7 +47,7 @@ trap dump_logs EXIT
 # writes the request from the installed system. P0 boots the result once with
 # Secure Boot off, through shim.
 if [ ! -f "$OUT/base.env" ] || [ ! -f "$OUT/base.raw" ] || [ ! -f "$OUT/machine-sb/cert.der" ]; then
-	VINTNER_INSTALL_ARGS="--secure-boot B --secure-boot-enrolled" ./ci/lib/vintner-base.sh "$FIRMWARE" "$OUT"
+	VINTNER_LAYOUT="" VINTNER_INSTALL_ARGS="--secure-boot B --secure-boot-enrolled" ./ci/lib/vintner-base.sh "$FIRMWARE" "$OUT"
 fi
 # shellcheck source=/dev/null # written by vintner-base.sh
 . "$OUT/base.env"

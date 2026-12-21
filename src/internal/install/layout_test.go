@@ -14,18 +14,22 @@ import (
 
 func layoutFilePath(e *env) string { return filepath.Join(e.target, "etc", "vintner", "layout") }
 
-func TestInstallRecordsTheProfilesLayout(t *testing.T) {
-	e, _, f, log := fullEnv(t, "uefi")
-	f.UEFILayout = "profiles"
-	if _, err := Install(context.Background(), f); err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(layoutFilePath(e))
-	if err != nil || strings.TrimSpace(string(b)) != "profiles" {
-		t.Fatalf("layout file = %q, %v; want \"profiles\"", b, err)
-	}
-	if !strings.Contains(log.String(), "layout profiles") {
-		t.Errorf("the log does not say the layout was recorded:\n%s", log)
+func TestInstallRecordsTheChosenLayout(t *testing.T) {
+	for _, layout := range []string{"profiles", "separate"} {
+		t.Run(layout, func(t *testing.T) {
+			e, _, f, log := fullEnv(t, "uefi")
+			f.UEFILayout = layout
+			if _, err := Install(context.Background(), f); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(layoutFilePath(e))
+			if err != nil || strings.TrimSpace(string(b)) != layout {
+				t.Fatalf("layout file = %q, %v; want %q", b, err, layout)
+			}
+			if !strings.Contains(log.String(), "layout "+layout) {
+				t.Errorf("the log does not say the layout was recorded:\n%s", log)
+			}
+		})
 	}
 }
 

@@ -1,6 +1,6 @@
 # Multi-profile layout on a real kernel (ADR-0004)
 
-Installs vintner on the shared Debian base disk (`ci/lib/vintner-base.sh`), opts in to the `profiles` layout (`/etc/vintner/layout`) with one variant, `safe`, and runs the layout through the real publisher (the initramfs hook), systemd-boot 257 from Debian, the bless service and `vintner next-boot`. UEFI only: the layout does not exist on BIOS.
+Installs vintner on the shared Debian base disk (`ci/lib/vintner-base.sh`), generation 1 in the original layout, then removes `/etc/vintner/layout` so that the default, `profiles`, applies (the upgrade path), adds one variant, `safe`, and runs the layout through the real publisher (the initramfs hook), systemd-boot 257 from Debian, the bless service and `vintner next-boot`. UEFI only: the layout does not exist on BIOS.
 
 ```bash
 recovery/build.sh && ci/profiles/run.sh

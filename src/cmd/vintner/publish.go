@@ -24,7 +24,7 @@ func cmdPublish(args []string) {
 	productFile := fs.String("product-file", "", "the product's name for the menu (default <root-dir>/etc/vintner/product.conf)")
 	kernelCmdline := fs.String("kernel-cmdline-file", "", "the product's kernel command-line options (default <root-dir>/etc/kernel/cmdline)")
 
-	layout := fs.String("layout", "", `UEFI layout: "" (one UKI per variant) or "profiles" (one multi-profile UKI, ADR-0004; needs ukify from systemd 257)`)
+	layout := fs.String("layout", "", `UEFI layout: "profiles" (one multi-profile UKI, ADR-0004; needs ukify from systemd 257) or "separate" (one UKI per variant); default: /etc/vintner/layout, else "profiles"`)
 
 	fs.Parse(args)
 

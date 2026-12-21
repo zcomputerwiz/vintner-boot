@@ -91,9 +91,10 @@ type Options struct {
 	// (WO-0010 5.2, docs/secure-boot.md §8).
 	SecureBootTier string
 	SecureBootDir  string // default <TargetDir>/etc/vintner/secureboot
-	// UEFILayout is the UEFI layout of the published generations: "" (one UKI per
-	// ordinary image and per variant) or "profiles" (one multi-profile UKI,
-	// ADR-0004). The installer records it in <TargetDir>/etc/vintner/layout, where
+	// UEFILayout is the UEFI layout of the published generations: "profiles" (one
+	// multi-profile UKI, ADR-0004), "separate" (one UKI per ordinary image and per
+	// variant) or "" for the publisher's default, which is "profiles" and is not
+	// recorded. The installer records a choice in <TargetDir>/etc/vintner/layout, where
 	// every later publish reads it, and publishes generation 1 in it.
 	UEFILayout string
 	// SecureBootEnrolled says the certificate is in the firmware's db (tier A) or
@@ -300,8 +301,8 @@ func (d *deployer) stage(ctx context.Context) error {
 			return d.fail("check", errors.New("grub-mkimage is not installed (package grub-common); it builds GRUB's core image"))
 		}
 	}
-	if d.UEFILayout != "" && d.UEFILayout != publish.LayoutProfiles {
-		return d.fail("check", fmt.Errorf("unknown layout %q (only %q)", d.UEFILayout, publish.LayoutProfiles))
+	if d.UEFILayout != "" && !publish.ValidLayout(d.UEFILayout) {
+		return d.fail("check", fmt.Errorf("unknown layout %q (%q or %q)", d.UEFILayout, publish.LayoutProfiles, publish.LayoutSeparate))
 	}
 	machineID, err := d.machineID()
 	if err != nil {
@@ -515,7 +516,7 @@ func (d *deployer) putBS(rel string, data []byte) error {
 	return nil
 }
 
-// writeLayoutFile records the profiles layout for the publisher (ADR-0004). It
+// writeLayoutFile records the chosen UEFI layout for the publisher (ADR-0004). It
 // is a UEFI matter: BIOS has no such layout, and the file is not written then.
 func (d *deployer) writeLayoutFile() error {
 	if d.UEFILayout == "" || !d.uefi {
