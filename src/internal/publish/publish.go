@@ -1617,6 +1617,7 @@ func removeProfileFiles(bootStorageDir string, gen int) error {
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("read %s: %w", entriesDir, err)
 	}
+	removed := false
 	for _, de := range des {
 		pe, ok := bls.ParseConf(de.Name())
 		if !ok {
@@ -1627,7 +1628,12 @@ func removeProfileFiles(bootStorageDir string, gen int) error {
 			if err := os.Remove(filepath.Join(entriesDir, de.Name())); err != nil {
 				return fmt.Errorf("remove %s: %w", de.Name(), err)
 			}
+			removed = true
 		}
+	}
+	if removed {
+		syscall.Sync() // vfat: the entries are gone for good before the UKI they start is
+		testpoint.Hit("gc-profile-entries-removed")
 	}
 	if err := os.Remove(filepath.Join(bootStorageDir, "EFI", "vintner", stem+".efi")); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove %s.efi: %w", stem, err)

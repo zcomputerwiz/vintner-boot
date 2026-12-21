@@ -147,15 +147,20 @@ def evaluate(a):
             f.write("\t".join(str(c) for c in r) + "\n")
 
 
-p = argparse.ArgumentParser()
-sub = p.add_subparsers(dest="cmd", required=True)
-s = sub.add_parser("snap")
-s.add_argument("--disk", required=True)
-s.add_argument("--offset", required=True, type=int)
-s.add_argument("--vintner-bin", required=True)
-s.add_argument("--out", required=True)
-e = sub.add_parser("evaluate")
-e.add_argument("--out", required=True)
-e.add_argument("--results-file", required=True)
-a = p.parse_args()
-{"snap": snap, "evaluate": evaluate}[a.cmd](a)
+def main():
+    p = argparse.ArgumentParser()
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("snap")
+    s.add_argument("--disk", required=True)
+    s.add_argument("--offset", required=True, type=int)
+    s.add_argument("--vintner-bin", required=True)
+    s.add_argument("--out", required=True)
+    e = sub.add_parser("evaluate")
+    e.add_argument("--out", required=True)
+    e.add_argument("--results-file", required=True)
+    a = p.parse_args()
+    {"snap": snap, "evaluate": evaluate}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

@@ -18,6 +18,7 @@ import (
 	"github.com/zcomputerwiz/vintner-boot/src/internal/atomicfile"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/bls"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/manifest"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/testpoint"
 )
 
 // The multi-profile layout of ADR-0004: one UKI per generation with a profile
@@ -194,10 +195,16 @@ func publishProfileFiles(bootStorageDir, stagedUKI string, g int, variantEntries
 	if err := bls.RenameSync(stagedUKI, filepath.Join(profDir, fmt.Sprintf("vintner-os-%d.efi", g))); err != nil {
 		return fmt.Errorf("publish rename UKI: %w", err)
 	}
-	for _, e := range append(append([]profileEntry{}, variantEntries...), ordinary) {
+	testpoint.Hit("profiles-uki-renamed")
+	for _, e := range variantEntries {
 		if err := atomicfile.Write(filepath.Join(entDir, e.name), []byte(e.text), 0o644); err != nil {
 			return fmt.Errorf("publish entry %s: %w", e.name, err)
 		}
+	}
+	testpoint.Hit("profiles-variants-written")
+	// The counted entry is the commit: until it exists the generation is not bootable.
+	if err := atomicfile.Write(filepath.Join(entDir, ordinary.name), []byte(ordinary.text), 0o644); err != nil {
+		return fmt.Errorf("publish entry %s: %w", ordinary.name, err)
 	}
 	return nil
 }
