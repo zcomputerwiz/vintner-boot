@@ -30,11 +30,11 @@ Each case: the operation boot (a publish with the cut), boot 1 (nothing), a reco
 |---|---|
 | R1 | the testpoint line is in the operation boot's logs and the operation did not finish |
 | R2 | boot 1 is an ordinary generation (never recovery) and it is blessed `GOOD` |
-| R3 | the recovery publish exits 0 and prints `published generation <n>` |
+| R3 | the recovery publish prints `published generation <n>` |
 | R4 | boot 2 selects `vintner-os-<n>.conf`; generation `<n>` is `GOOD`, layout `profiles`, its entry re-armed `+3-0` |
 | R5 | boot storage holds no file that no record owns (UKI, entry or variant entry of a generation the manifest lacks), and the files of every `GOOD` or `TRYING` image |
 | R6 | every image that was `GOOD` before the case is still `GOOD`, or was collected and the publish printed `vintner publish: removed generation <g>` |
-| R7 | `vintner status` reports nothing untracked, unlisted, foreign or missing at either boot |
+| R7 | after the recovery publish `vintner status` reports nothing untracked, unlisted, foreign or missing (boot 1 may report what the cut left) |
 | R8 | no boot ran recovery |
 
 What it does not model: a drive losing its write cache or tearing a sector (see `ci/publish-interrupt/README.md`, "Fidelity of the power cut").
