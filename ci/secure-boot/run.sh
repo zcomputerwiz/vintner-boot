@@ -7,7 +7,7 @@
 # chain boots and that tampered or foreign images are refused with fallback.
 #
 # Deliverables:
-#   ci/secure-boot/run.sh uefi
+#   ci/secure-boot/run.sh uefi [separate|profiles]
 #   ci/secure-boot/inspector.py
 #   ci/secure-boot/README.md
 #
@@ -16,8 +16,9 @@
 # python3-virt-firmware, python3-pefile, sbsigntool, openssl, golang-go.
 set -euo pipefail
 
-if [ $# -ne 1 ] || [ "$1" != "uefi" ]; then
-	echo "Usage: $0 uefi" >&2
+LAYOUT="${2:-separate}"
+if [ $# -lt 1 ] || [ $# -gt 2 ] || [ "$1" != "uefi" ] || { [ "$LAYOUT" != separate ] && [ "$LAYOUT" != profiles ]; }; then
+	echo "Usage: $0 uefi [separate|profiles]" >&2
 	exit 1
 fi
 
@@ -25,6 +26,7 @@ FIRMWARE="$1"
 cd "$(dirname "$0")/../.."
 
 OUT="ci/out/secure-boot/$FIRMWARE"
+[ "$LAYOUT" = separate ] || OUT="$OUT-$LAYOUT"
 MNT="$OUT/mnt"
 RESULTS="$OUT/results.tsv"
 export MTOOLS_SKIP_CHECK=1
@@ -57,7 +59,7 @@ echo "=== Step 1: Building base disk image ==="
 # UKIs with it, and (--secure-boot-enrolled) takes the certificate to be in the db,
 # which step 4 puts there. The base keeps the key for this row.
 if [ ! -f "$OUT/base.env" ] || [ ! -f "$OUT/base.raw" ] || [ ! -f "$OUT/vmlinuz" ] || [ ! -f "$OUT/initrd.img" ] || [ ! -f "$OUT/machine-sb/key.pem" ]; then
-	VINTNER_INSTALL_ARGS="--secure-boot A --secure-boot-enrolled" ./ci/lib/vintner-base.sh "$FIRMWARE" "$OUT"
+	VINTNER_LAYOUT="$LAYOUT" VINTNER_INSTALL_ARGS="--secure-boot A --secure-boot-enrolled" ./ci/lib/vintner-base.sh "$FIRMWARE" "$OUT"
 fi
 # shellcheck source=/dev/null # written by vintner-base.sh
 . "$OUT/base.env"
@@ -67,6 +69,15 @@ fi
 VINTNER_BIN="$OUT/vintner"
 echo "Building static vintner binary on host..."
 (cd src && CGO_ENABLED=0 go build -o "../$VINTNER_BIN" ./cmd/vintner)
+
+# Where the two generations' UKIs are on boot storage (ADR-0004 for profiles).
+if [ "$LAYOUT" = profiles ]; then
+	OS1_FILE="/EFI/vintner/vintner-os-1.efi"
+	OS2_FILE="/EFI/vintner/vintner-os-2.efi"
+else
+	OS1_FILE="/EFI/Linux/vintner-os-1+3-0.efi"
+	OS2_FILE="/EFI/Linux/vintner-os-2+1-0.efi"
+fi
 
 SECBOOT_CODE="/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"
 OVMF_VARS_TEMPLATE="/usr/share/OVMF/OVMF_VARS_4M.fd"
@@ -145,7 +156,7 @@ SIGNED_REC_B="$OUT/signed-vintner-recovery-b.efi"
 mcopy -n -i "$BASE_RAW@@$BS_OFFSET" ::/EFI/Linux/vintner-recovery-a+3-0.efi "$SIGNED_REC_A"
 mcopy -n -i "$BASE_RAW@@$BS_OFFSET" ::/EFI/Linux/vintner-recovery-b.efi "$SIGNED_REC_B"
 SIGNED_OS1="$OUT/signed-vintner-os-1+3-0.efi"
-cp "$OUT/vintner-os-1+3-0.efi" "$SIGNED_OS1"
+mcopy -n -i "$BASE_RAW@@$BS_OFFSET" "::$OS1_FILE" "$SIGNED_OS1"
 for f in "$SIGNED_LOADER" "$SIGNED_REC_A" "$SIGNED_REC_B" "$SIGNED_OS1"; do
 	sb_verify "$f"
 done
@@ -162,12 +173,19 @@ OS_PRETTY=$(sed -n 's/^PRETTY_NAME=//p' "$OUT/osrel" | tr -d '"')
 OS2_CMDLINE=$(sed -n '1s/^set vintner_cmdline="//;1s/"$//p' "$OUT/os1-slot.cfg") # slot.cfg's first line; the title follows (WO-0010 4.1)
 
 UNSIGNED_OS2="$OUT/vintner-os-2+1-0.efi"
+OS2_PROFILE=()
+if [ "$LAYOUT" = profiles ]; then # a second profile, as a variant gives it
+	printf 'ID=safe\nTITLE=Safe Mode\n' > "$OUT/profile-safe"
+	python3 "$UKIFY" build --cmdline="$OS2_CMDLINE vintner.variant=safe" --profile="@$OUT/profile-safe" --output="$OUT/profile-safe.efi"
+	OS2_PROFILE=(--join-profile="$OUT/profile-safe.efi")
+fi
 python3 "$UKIFY" build \
 	--linux="$OUT/vmlinuz" \
 	--initrd="$OUT/initrd.img" \
 	--stub="$STUB" \
 	--os-release="@$OUT/osrel2" \
 	--cmdline="$OS2_CMDLINE" \
+	"${OS2_PROFILE[@]}" \
 	--output="$UNSIGNED_OS2"
 
 SIGNED_OS2="$OUT/signed-vintner-os-2+1-0.efi"
@@ -287,7 +305,10 @@ PREPARED_GEN2_RAW="$OUT/prepared-gen2.raw"
 cp --sparse=always "$PREPARED_RAW" "$PREPARED_GEN2_RAW"
 
 # Add signed gen 2 to boot storage and manifest
-mcopy -o -i "$PREPARED_GEN2_RAW@@$BS_OFFSET" "$SIGNED_OS2" ::/EFI/Linux/vintner-os-2+1-0.efi
+mcopy -o -i "$PREPARED_GEN2_RAW@@$BS_OFFSET" "$SIGNED_OS2" "::$OS2_FILE"
+OS2_CONF="$OUT/vintner-os-2.conf"
+printf 'title Test OS 2\nsort-key vintner-os\nversion 2\nefi %s\n' "$OS2_FILE" > "$OS2_CONF"
+[ "$LAYOUT" != profiles ] || mcopy -o -i "$PREPARED_GEN2_RAW@@$BS_OFFSET" "$OS2_CONF" ::/loader/entries/vintner-os-2+1-0.conf
 
 python3 - <<PY
 import tempfile, subprocess, os, json, hashlib
@@ -339,6 +360,9 @@ gen2_entry = {
     },
     "created": "2026-10-30T20:10:00Z"
 }
+if "$LAYOUT" == "profiles":
+    gen2_entry["layout"] = "profiles"
+    gen2_entry["uefi"]["conf_sha256"] = hashlib.sha256(open("$OS2_CONF", "rb").read()).hexdigest()
 mf["images"].append(gen2_entry)
 
 json_line = json.dumps(mf)
@@ -357,6 +381,8 @@ PY
 
 # --- 6. Cases S0 to S9 Execution (§4) ----------------------------------------
 CASES=("S0" "S1" "S2" "S3" "S4" "S5" "S6" "S7" "S8" "S9")
+# An entry's options line is not signed: S10 and S11 put a parameter in it.
+[ "$LAYOUT" != profiles ] || CASES+=("S10" "S11")
 
 for CASE in "${CASES[@]}"; do
 	echo "=================================================================="
@@ -369,7 +395,7 @@ for CASE in "${CASES[@]}"; do
 	# Set up varstore
 	if [ "$CASE" = "S6" ]; then
 		cp "$VARS_S6_SRC" "$CASE_VARS"
-	elif [ "$CASE" = "S9" ]; then
+	elif [ "$CASE" = "S9" ] || [ "$CASE" = "S11" ]; then
 		cp "$VARS_S9_SRC" "$CASE_VARS"
 	else
 		cp "$VARS_BASE" "$CASE_VARS"
@@ -406,7 +432,7 @@ PY
 			;;
 		S1)
 			cp --sparse=always "$PREPARED_GEN2_RAW" "$CASE_DISK"
-			mcopy -o -i "$CASE_DISK@@$BS_OFFSET" "$UNSIGNED_OS2" ::/EFI/Linux/vintner-os-2+1-0.efi
+			mcopy -o -i "$CASE_DISK@@$BS_OFFSET" "$UNSIGNED_OS2" "::$OS2_FILE"
 			python3 - <<PY
 import subprocess, json
 r = subprocess.run(["sbverify", "--cert", "$KEYS_DIR/machine.crt", "$UNSIGNED_OS2"], capture_output=True, text=True)
@@ -423,7 +449,7 @@ PY
 			;;
 		S2)
 			cp --sparse=always "$PREPARED_GEN2_RAW" "$CASE_DISK"
-			mcopy -o -i "$CASE_DISK@@$BS_OFFSET" "$FOREIGN_OS2" ::/EFI/Linux/vintner-os-2+1-0.efi
+			mcopy -o -i "$CASE_DISK@@$BS_OFFSET" "$FOREIGN_OS2" "::$OS2_FILE"
 			python3 - <<PY
 import subprocess, json
 r = subprocess.run(["sbverify", "--cert", "$KEYS_DIR/machine.crt", "$FOREIGN_OS2"], capture_output=True, text=True)
@@ -440,7 +466,7 @@ PY
 			;;
 		S3)
 			cp --sparse=always "$PREPARED_GEN2_RAW" "$CASE_DISK"
-			mcopy -o -i "$CASE_DISK@@$BS_OFFSET" "$FLIPPED_OS2" ::/EFI/Linux/vintner-os-2+1-0.efi
+			mcopy -o -i "$CASE_DISK@@$BS_OFFSET" "$FLIPPED_OS2" "::$OS2_FILE"
 			python3 - <<PY
 import subprocess, json
 r = subprocess.run(["sbverify", "--cert", "$KEYS_DIR/machine.crt", "$FLIPPED_OS2"], capture_output=True, text=True)
@@ -487,7 +513,7 @@ data = bytearray(open("$SIGNED_OS1", "rb").read())
 data[offset] ^= 0xFF
 open("$FLIPPED_OS1", "wb").write(data)
 PY
-			mcopy -o -i "$CASE_DISK@@$BS_OFFSET" "$FLIPPED_OS1" ::/EFI/Linux/vintner-os-1+3-0.efi
+			mcopy -o -i "$CASE_DISK@@$BS_OFFSET" "$FLIPPED_OS1" "::$OS1_FILE"
 			mcopy -o -i "$CASE_DISK@@$BS_OFFSET" "$FLIPPED_REC_A" ::/EFI/Linux/vintner-recovery-a+3-0.efi
 			mcopy -o -i "$CASE_DISK@@$BS_OFFSET" "$FLIPPED_REC_A" ::/EFI/Linux/vintner-recovery-b.efi
 			python3 - <<PY
@@ -573,6 +599,13 @@ with open("$B2_JSON", "w") as f:
     json.dump(b2, f, indent=2)
 PY
 			;;
+		S10 | S11)
+			cp --sparse=always "$PREPARED_RAW" "$CASE_DISK"
+			mcopy -n -o -i "$CASE_DISK@@$BS_OFFSET" ::/loader/entries/vintner-os-1+3-0.conf "$OUT/$CASE.conf"
+			echo "options $OS2_CMDLINE vintner.injected=1" >> "$OUT/$CASE.conf"
+			mcopy -o -i "$CASE_DISK@@$BS_OFFSET" "$OUT/$CASE.conf" ::/loader/entries/vintner-os-1+3-0.conf
+			echo '{"valid_passed": true, "neg_passed": true, "summary": "os-1 entry with an added options line; the UKI is untouched"}' > "$B2_JSON"
+			;;
 	esac
 
 	# Read disk before boot
@@ -640,6 +673,7 @@ echo "=================================================================="
 
 python3 ci/secure-boot/inspector.py evaluate \
 	--out-dir "$OUT" \
+	--layout "$LAYOUT" \
 	--results-file "$RESULTS"
 
 {
