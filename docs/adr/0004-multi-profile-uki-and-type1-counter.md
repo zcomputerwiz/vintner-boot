@@ -49,7 +49,7 @@ What this keeps and what it changes:
 - **`ukify` and systemd-boot 257 are required.** The publisher checks the version and, below it, keeps publishing one UKI per variant as today. Existing generations stay valid: the manifest records which layout an image uses, and reconcile, bless and garbage collection handle both until the last old generation is collected.
 - **FAT.** A `.conf` rename is a directory-entry change like the UKI rename it replaces; bless uses a no-replace rename with a parent-directory sync and `syncfs`, as upstream does. Exact `fsck.fat` outcomes after an interrupted rename are not yet tested.
 - **Safe Mode count.** Counting Safe Mode boots per generation, for a product to use, is kept outside the ESP and deduplicated per boot. It is information only; it changes no state.
-- **Verified by `ci/multi-profile` (P1 to P16)** on Debian's own binaries, PCR 11 and 12 values included. **Not verified:** sealing to and unlocking with a real TPM policy, FAT durability, and any hardware.
+- **Verified by `ci/multi-profile` (P1 to P16)** on Debian's own binaries, PCR 11 and 12 values included. Unlocking a LUKS disk with a TPM policy is checked by `ci/tpm-unlock` with an emulated TPM: only a policy on PCR 7, 11 and 12 together keeps out Safe Mode, an edited `.conf` and a forged PCR 11. **Not verified:** FAT durability, and any hardware, TPMs included.
 
 ## Implementation steps
 
