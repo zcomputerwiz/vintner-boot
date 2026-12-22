@@ -6,7 +6,7 @@
 # and verifies that Recovery A does not alter the root partition.
 #
 # Deliverables:
-#   ci/recovery-fallback/run.sh <uefi|bios>
+#   ci/recovery-fallback/run.sh uefi [separate|profiles] | bios
 #   ci/recovery-fallback/README.md
 #
 # Requires: root via sudo, KVM, loop devices with partition scanning,
@@ -14,15 +14,21 @@
 # sfdisk, python3, python3-virt-firmware, golang-go.
 set -euo pipefail
 
-if [ $# -ne 1 ] || { [ "$1" != "uefi" ] && [ "$1" != "bios" ]; }; then
-	echo "Usage: $0 {uefi|bios}" >&2
-	exit 1
-fi
+# The UEFI layout (ADR-0004) is `separate` unless named; BIOS has one layout.
+LAYOUT="${2:-separate}"
+case "$#:${1:-}:$LAYOUT" in
+	1:uefi:* | 1:bios:* | 2:uefi:separate | 2:uefi:profiles) ;;
+	*)
+		echo "Usage: $0 uefi [separate|profiles] | bios" >&2
+		exit 1
+		;;
+esac
 
 FIRMWARE="$1"
 cd "$(dirname "$0")/../.."
 
 OUT="ci/out/recovery-fallback/$FIRMWARE"
+[ "$LAYOUT" = separate ] || OUT="$OUT-$LAYOUT"
 MNT="$OUT/mnt"
 RESULTS="$OUT/results.tsv"
 export MTOOLS_SKIP_CHECK=1
@@ -52,7 +58,7 @@ cleanup() {
 trap cleanup EXIT
 
 # --- 1. Base image build via shared library ---------------------------------
-./ci/lib/vintner-base.sh "$FIRMWARE" "$OUT"
+VINTNER_LAYOUT="$LAYOUT" ./ci/lib/vintner-base.sh "$FIRMWARE" "$OUT"
 # shellcheck source=/dev/null # written by vintner-base.sh
 . "$OUT/base.env"
 # shellcheck source=ci/lib/vintner-qemu.sh
@@ -184,10 +190,13 @@ get_counter_info() {
 
 	if [ "$fw" = "uefi" ]; then
 		local os1_name reca_name
-		os1_name=$(mdir -b -i "$disk@@$BS_OFFSET" ::/EFI/Linux 2>/dev/null | sed 's|.*/||' | grep -E '^vintner-os-1(\+[0-9]+-[0-9]+)?\.efi$' || true)
+		# os-1's counter is in the name of its UKI, or of its loader entry (layout profiles).
+		local os1_dir=/EFI/Linux os1_ext=efi
+		[ "$LAYOUT" = separate ] || { os1_dir=/loader/entries os1_ext=conf; }
+		os1_name=$(mdir -b -i "$disk@@$BS_OFFSET" "::$os1_dir" 2>/dev/null | sed 's|.*/||' | grep -E "^vintner-os-1(\+[0-9]+-[0-9]+)?\.$os1_ext\$" || true)
 		reca_name=$(mdir -b -i "$disk@@$BS_OFFSET" ::/EFI/Linux 2>/dev/null | sed 's|.*/||' | grep -E '^vintner-recovery-a(\+[0-9]+-[0-9]+)?\.efi$' || true)
 		local os1_tag reca_tag
-		os1_tag=$(echo "$os1_name" | sed -n 's/^vintner-os-1\(\+[0-9]\+-[0-9]\+\)\.efi$/\1/p')
+		os1_tag=$(echo "$os1_name" | sed -n "s/^vintner-os-1\(\+[0-9]\+-[0-9]\+\)\.$os1_ext\$/\1/p")
 		reca_tag=$(echo "$reca_name" | sed -n 's/^vintner-recovery-a\(\+[0-9]\+-[0-9]\+\)\.efi$/\1/p')
 		printf 'os1_name=%q os1_tag=%q reca_name=%q reca_tag=%q\n' "$os1_name" "$os1_tag" "$reca_name" "$reca_tag"
 	else

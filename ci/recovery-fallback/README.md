@@ -8,6 +8,8 @@ ci/recovery-fallback/run.sh <uefi|bios>
 
 CI runs it as `fallback-uefi` and `fallback-bios` in `.github/workflows/qemu-tests.yml`.
 
+On UEFI the test runs on both layouts of [ADR-0004](../../docs/adr/0004-multi-profile-uki-and-type1-counter.md): `run.sh uefi` on `separate`, `run.sh uefi profiles` on the default one. The checks are the same. Where a check below names a counted UKI such as `vintner-os-1+3-0.efi`, on `profiles` it reads the counted loader entry `/loader/entries/vintner-os-1+3-0.conf`; the UKI is `/EFI/vintner/vintner-os-1.efi`. Results of the second are in `ci/out/recovery-fallback/uefi-profiles`.
+
 ## Method
 
 1. **Base disk:** built once per run by `ci/lib/vintner-base.sh`, with the stock loaders already purged (P0). See `ci/lifecycle/packages/README.md` for what it contains and for the report service that powers the guest off once the boot finishes.

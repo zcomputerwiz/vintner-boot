@@ -6,7 +6,7 @@
 # hang and early kill.
 #
 # Deliverables:
-#   ci/candidate-fallback/run.sh <uefi|bios>
+#   ci/candidate-fallback/run.sh uefi [separate|profiles] | bios
 #   ci/candidate-fallback/README.md
 #
 # Requires: root via sudo, KVM, loop devices with partition scanning,
@@ -14,15 +14,21 @@
 # python3-virt-firmware, golang-go.
 set -euo pipefail
 
-if [ $# -ne 1 ] || { [ "$1" != "uefi" ] && [ "$1" != "bios" ]; }; then
-	echo "Usage: $0 {uefi|bios}" >&2
-	exit 1
-fi
+# The UEFI layout (ADR-0004) is `separate` unless named; BIOS has one layout.
+LAYOUT="${2:-separate}"
+case "$#:${1:-}:$LAYOUT" in
+	1:uefi:* | 1:bios:* | 2:uefi:separate | 2:uefi:profiles) ;;
+	*)
+		echo "Usage: $0 uefi [separate|profiles] | bios" >&2
+		exit 1
+		;;
+esac
 
 FIRMWARE="$1"
 cd "$(dirname "$0")/../.."
 
 OUT="ci/out/candidate-fallback/$FIRMWARE"
+[ "$LAYOUT" = separate ] || OUT="$OUT-$LAYOUT"
 MNT="$OUT/mnt"
 RESULTS="$OUT/results.tsv"
 BOOTS_SUMMARY="$OUT/boots-summary.txt"
@@ -51,7 +57,7 @@ cleanup() {
 trap cleanup EXIT
 
 # --- 1. Base image build via shared library ---------------------------------
-./ci/lib/vintner-base.sh "$FIRMWARE" "$OUT"
+VINTNER_LAYOUT="$LAYOUT" ./ci/lib/vintner-base.sh "$FIRMWARE" "$OUT"
 # shellcheck source=/dev/null # written by vintner-base.sh
 . "$OUT/base.env"
 # shellcheck source=ci/lib/vintner-qemu.sh
@@ -308,6 +314,7 @@ done
 
 python3 ci/candidate-fallback/inspector.py evaluate \
 	--firmware "$FIRMWARE" \
+	--layout "$LAYOUT" \
 	--out-dir "$OUT" \
 	--results-file "$RESULTS"
 
