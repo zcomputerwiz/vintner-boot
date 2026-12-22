@@ -146,8 +146,10 @@ Then run a suite as its CI job does. Most build the recovery image first:
 | `bios-bless` | `recovery/build.sh && ci/integration/bios-bless/run.sh` |
 | `lifecycle-uefi`, `lifecycle-bios` | `recovery/build.sh && ci/lifecycle/packages/run.sh <uefi\|bios>` |
 | `fallback-uefi`, `fallback-bios` | `recovery/build.sh && ci/recovery-fallback/run.sh <uefi\|bios>` |
+| `fallback-uefi-profiles` | `recovery/build.sh && ci/recovery-fallback/run.sh uefi profiles` |
 | `publish-uefi`, `publish-bios` | `recovery/build.sh && ci/publish/run.sh <uefi\|bios>` |
 | `candidate-uefi`, `candidate-bios` | `recovery/build.sh && ci/candidate-fallback/run.sh <uefi\|bios>` |
+| `candidate-uefi-profiles` | `recovery/build.sh && ci/candidate-fallback/run.sh uefi profiles` |
 | `interrupt-uefi`, `interrupt-bios` | `recovery/build.sh && ci/publish-interrupt/run.sh <uefi\|bios>` |
 | `graphics-uefi`, `graphics-bios` | `recovery/build.sh && ci/graphics/run.sh <uefi\|bios>` |
 | `secure-boot-uefi` | `recovery/build.sh && ci/secure-boot/run.sh uefi` |

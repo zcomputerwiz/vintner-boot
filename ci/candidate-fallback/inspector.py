@@ -19,10 +19,14 @@ BOOTS = range(1, 7)
 EXPECTED_LABELS = {"G0": ["os-2"] * 6}
 EXPECTED_LABELS.update({c: ["os-2"] * 3 + ["os-1"] * 3 for c in CASES[1:]})
 B4_KILLED = "killed 1s after Command line"
-UKI_RE = re.compile(r"vintner-os-(\d+)(\+\d+(-\d+)?)?\.efi")
+# The counted file of a generation: its UKI in /EFI/Linux (layout separate) or its loader
+# entry in /loader/entries (layout profiles, whose UKI in /EFI/vintner has no counter).
+UKI_RE = re.compile(r"vintner-os-(\d+)(\+\d+(-\d+)?)?\.(?:efi|conf)")
+LAYOUT = "separate"
 # Whole-value maps from what the loader reports to a boot label.
 LOADER_STEMS = {"vintner-os-1": "os-1", "vintner-os-2": "os-2",
                 "vintner-recovery-a": "recovery-a", "vintner-recovery-b": "recovery-b"}
+PROFILES_OS1 = "/EFI/vintner/vintner-os-1.efi"
 GRUB_DIRS = {"os-1": "os-1", "os-2": "os-2", "recovery-a": "recovery-a", "recovery-b": "recovery-b"}
 
 def clean_ansi(text):
@@ -228,7 +232,7 @@ def cmd_run_boot(args):
 def cmd_read(args):
     disk, off, prefix = args.disk, args.bs_offset, args.out_prefix
     mf = load_manifest_via_vintner(args.vintner_bin, disk, off)
-    efi_files = sorted(os.path.basename(p) for p in mdir(disk, off, "::/EFI/Linux"))
+    efi_files = sorted(os.path.basename(p) for d in ("::/EFI/Linux", "::/loader/entries") for p in mdir(disk, off, d))
     bios_files = mdir(disk, off, "::/vintner/bios")
     with open(f"{prefix}-efi-linux.txt", "w") as f:
         f.write("".join(n + "\n" for n in efi_files))
@@ -250,7 +254,8 @@ def cmd_read(args):
         grubenv = dict(l.partition("=")[::2] for l in out.splitlines() if "=" in l)
 
     # Every os-1 file on boot storage, hashed: its UKI(s) and its BIOS slot directory
-    os1_paths = [f"/EFI/Linux/{n}" for n in efi_files if (m := UKI_RE.fullmatch(n)) and m.group(1) == "1"]
+    os1_paths = [f"/EFI/Linux/{n}" for n in efi_files if n.endswith(".efi") and (m := UKI_RE.fullmatch(n)) and m.group(1) == "1"]
+    os1_paths += [p for p in mdir(disk, off, "::/EFI/vintner") if p == PROFILES_OS1]
     os1_paths += [p for p in bios_files if os.path.dirname(p) == "/vintner/bios/os-1"]
     os1_hashes = {}
     for p in os1_paths:
@@ -281,10 +286,12 @@ def counter(read, firmware, gen):
     return read["grubenv"].get(f"VINTNER_T_{gen}")
 
 def fmt_counter(firmware, gen, val):
-    return f"gen {gen} UKIs={val}" if firmware == "uefi" else f"VINTNER_T_{gen}={val}"
+    return f"gen {gen} counted files={val}" if firmware == "uefi" else f"VINTNER_T_{gen}={val}"
 
 def want_counter(firmware, uefi_name, bios_value):
-    return [uefi_name] if firmware == "uefi" else bios_value
+    if firmware != "uefi":
+        return bios_value
+    return [uefi_name.replace(".efi", ".conf") if LAYOUT == "profiles" else uefi_name]
 
 def booted_absent(read):
     env = read.get("grubenv")
@@ -330,7 +337,7 @@ def identify_booted(log, firmware, prev, curr):
     m = re.search(r"^LOADER_ENTRY_SELECTED:[ \t]*(.*?)[ \t]*$", text, re.M)
     if m and m.group(1):
         val = m.group(1)
-        stem = re.fullmatch(r"(.+?)(\+\d+(-\d+)?)?\.efi", val)
+        stem = re.fullmatch(r"(.+?)(\+\d+(-\d+)?)?\.(?:efi|conf)", val)
         return LOADER_STEMS.get(stem.group(1) if stem else val, f"entry={val}")
 
     # UEFI (b): exactly one ordinary generation whose UKI file name changed since the previous read
@@ -520,7 +527,7 @@ def check_h6(case, cs, fw, labels):
                     ok = False
                     bad.append(f"{rname}: os-1 UKIs={ukis}, expected exactly one")
                     continue
-                path = f"/EFI/Linux/{ukis[0]}"
+                path = PROFILES_OS1 if LAYOUT == "profiles" else f"/EFI/Linux/{ukis[0]}"
                 uki_seen.add(ukis[0])
             got = rd["os1_hashes"].get(path)
             if got != sha:
@@ -647,11 +654,14 @@ def main():
 
     p_eval = subparsers.add_parser("evaluate")
     p_eval.add_argument("--firmware", choices=["uefi", "bios"], required=True)
+    p_eval.add_argument("--layout", choices=["separate", "profiles"], default="separate")
     p_eval.add_argument("--out-dir", required=True)
     p_eval.add_argument("--results-file", required=True)
     p_eval.set_defaults(func=cmd_evaluate)
 
     args = parser.parse_args()
+    global LAYOUT
+    LAYOUT = getattr(args, "layout", "separate")
     args.func(args)
 
 if __name__ == "__main__":
