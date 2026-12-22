@@ -3,10 +3,10 @@
 Tests that a project-signed boot chain boots under enforced UEFI Secure Boot in QEMU, that signed ordinary and recovery images are validated against the firmware machine key in `db`, that tampered, unsigned, foreign-signed, or revoked images are refused with correct fallback, and that unsigned or mismatched publications are aborted before reaching boot storage.
 
 ```bash
-ci/secure-boot/run.sh uefi
+ci/secure-boot/run.sh uefi [separate|profiles]
 ```
 
-CI runs it as `secure-boot-uefi` in `.github/workflows/qemu-tests.yml`.
+The second argument is the UEFI layout ([ADR-0004](../../docs/adr/0004-multi-profile-uki-and-type1-counter.md)). CI runs `separate` as `secure-boot-uefi` and `profiles`, vintner's default, as `secure-boot-uefi-profiles` in `.github/workflows/qemu-tests.yml`. In `profiles` the UKIs are `/EFI/vintner/vintner-os-<g>.efi`, generation 2 has a second profile, its counter is on `/loader/entries/vintner-os-2+1-0.conf`, and cases S10 and S11 are added. The text below names the files of `separate`.
 
 ## Method
 
@@ -44,6 +44,8 @@ CI runs it as `secure-boot-uefi` in `.github/workflows/qemu-tests.yml`.
 | S6 | Machine certificate and hash added to `dbx` | Firmware refuses signed loader (`Access denied`); nothing boots; killed after 120s timeout (OBSERVED). |
 | S7 | Loader replaced by unsigned Debian binary | Firmware refuses unsigned loader (`Access denied`); nothing boots; killed after 120s timeout (OBSERVED). |
 | S8 | Publish attempted with mismatched certificate | Publish verification (`sb_verify`) fails before files reach boot storage; only os-1 exists on disk; os-1 boots. |
+| S10 | `profiles` only: a line `options <the command line> vintner.injected=1` added to os-1's unsigned entry | os-1 boots with its signed command line, without the added parameter. |
+| S11 | S10 with Secure Boot disabled | os-1 boots with the added parameter: the control, which shows that the entry's line is used. |
 | S9 | Secure Boot disabled in firmware (no PK), tier A manifest | os-1 boots cleanly; serial log shows `secureboot: Secure boot enabled` line is absent (OBSERVED). |
 
 ## Checks
@@ -54,10 +56,11 @@ CI runs it as `secure-boot-uefi` in `.github/workflows/qemu-tests.yml`.
 | B2 | S0–S9 | Signed files verified with `sbverify` on host before boot; unsigned or foreign files fail verification against machine certificate. |
 | B3 | S0–S9 | Boot identity matches expected image (`os-1` for S0–S4, S8, S9; `none` for S5–S7). |
 | B4 | S0 | Whole line `secureboot: Secure boot enabled` on console and bless marks os-1 `GOOD`. |
-| B5 | S1–S3 | Boot 1 is os-1, and post-boot manifest shows refused generation 2 not `GOOD` (counter 0). |
+| B5 | S1–S3 | Boot 1 is os-1, and post-boot manifest shows refused generation 2 not `GOOD` (counter 0): the try is spent on the UKI's name, or on the entry's in `profiles`. |
 | B6 | S4 | Tampered recovery image never runs while invalid. |
 | B7 | S5–S7, S9 | Recorded (OBSERVED) with exact serial ending text. |
 | B8 | S8 | Nothing published; os-1 boots. |
+| B9 | S10, S11 | `vintner.injected=1` is absent from the booted command line in S10 and present in S11. |
 
 ## Findings
 

@@ -91,7 +91,7 @@ def identify_booted(log):
     m = re.search(r"^LOADER_ENTRY_SELECTED:[ \t]*(.*?)[ \t]*$", text, re.M)
     if m and m.group(1):
         val = m.group(1)
-        stem = re.fullmatch(r"(.+?)(?:\+\d+(?:-\d+)?)?\.efi", val)
+        stem = re.fullmatch(r"(.+?)(?:\+\d+(?:-\d+)?)?\.(?:efi|conf)", val)
         raw = stem.group(1) if stem else val
         return LOADER_STEMS.get(raw, f"entry={val}")
 
@@ -191,6 +191,8 @@ def cmd_read_disk(args):
     res = {
         "manifest": mf,
         "efi_files": efi_files,
+        "profile_files": sorted(os.path.basename(p) for p in mdir(disk, off, "::/EFI/vintner")),
+        "entries": sorted(os.path.basename(p) for p in mdir(disk, off, "::/loader/entries")),
         "hashes": hashes,
         "sizes": sizes,
         "esp_files": esp_files,
@@ -280,6 +282,7 @@ def cmd_inspect_varstore(args):
 def cmd_evaluate(args):
     out_dir = args.out_dir
     results_file = args.results_file
+    cases = CASES + (["S10", "S11"] if args.layout == "profiles" else [])
 
     with open(os.path.join(out_dir, "keys", "fingerprints.json")) as f:
         fps = json.load(f)
@@ -300,7 +303,7 @@ def cmd_evaluate(args):
 
     # Load all case data
     data = {}
-    for c in CASES:
+    for c in cases:
         c_dir = os.path.join(out_dir, c)
         case_info = {"case": c}
         vf = os.path.join(out_dir, f"{c}-varstore.json")
@@ -342,12 +345,12 @@ def cmd_evaluate(args):
     # B1: all cases (S0..S9)
     # Variable store listing shows exactly the keys the case intends
     # (db entries by subject and fingerprint, dbx for S6, no PK for S9).
-    for c in CASES:
+    for c in cases:
         vs = data[c].get("varstore")
         if not vs:
             emit_row("B1", c, "FAIL", "varstore data missing")
             continue
-        if c == "S9":
+        if c in ("S9", "S11"):
             ok = (not vs["has_pk"]) and (not vs["secure_boot_enabled"])
             ev = f"no PK enrolled, SecureBootEnabled={vs['secure_boot_enabled']}"
             emit_row("B1", c, "PASS" if ok else "FAIL", ev)
@@ -368,7 +371,7 @@ def cmd_evaluate(args):
     # B2: all cases (S0..S9)
     # The signed files used are verified on the host with sbverify before the case runs,
     # and the unsigned or foreign ones fail sbverify --cert <machine cert> (the negative control).
-    for c in CASES:
+    for c in cases:
         b2 = data[c].get("b2")
         if not b2:
             emit_row("B2", c, "FAIL", "b2 sbverify data missing")
@@ -381,13 +384,13 @@ def cmd_evaluate(args):
 
     # B3: all cases (S0..S9)
     # Boot identity as the table says, never recovery A or B except where the table says otherwise.
-    for c in CASES:
+    for c in cases:
         bt1 = data[c]["boots"].get(1)
         if not bt1:
             emit_row("B3", c, "FAIL", "boot 1 log/meta missing")
             continue
         ident = identify_booted(bt1["log"])
-        if c in ("S0", "S1", "S2", "S3", "S4", "S8", "S9"):
+        if c in ("S0", "S1", "S2", "S3", "S4", "S8", "S9", "S10", "S11"):
             ok = (ident == "os-1")
             ev = f"boot 1 identity={ident} (expected os-1)"
         elif c in ("S5", "S6", "S7"):
@@ -432,7 +435,9 @@ def cmd_evaluate(args):
                     gen2_state = img.get("state")
                     gen2_not_good = (gen2_state != "GOOD")
         b2_info = data[c].get("b2", {})
-        refused_file = [n for n in (rd_post.get("efi_files") if rd_post else []) if "vintner-os-2" in n]
+        refused_file = [n for k in ("efi_files", "profile_files", "entries") for n in (rd_post or {}).get(k, []) if "vintner-os-2" in n]
+        # The try was spent: on the UKI's name, or in layout profiles on the entry's.
+        spent = ("vintner-os-2+0-1.conf" if args.layout == "profiles" else "vintner-os-2+0-1.efi") in refused_file
         flip_ok = True
         flip_ev = ""
         if c == "S3":
@@ -445,8 +450,8 @@ def cmd_evaluate(args):
             else:
                 flip_ok = False
                 flip_ev = ", S3-flip-info.json missing"
-        ok = (ident == "os-1") and gen2_not_good and flip_ok
-        ev = f"boot 1={ident}, gen 2 state={gen2_state}, refused UKI files={refused_file}{flip_ev}, sbverify refusal: {b2_info.get('neg_reason', '')}"
+        ok = (ident == "os-1") and gen2_not_good and flip_ok and spent
+        ev = f"boot 1={ident}, gen 2 state={gen2_state}, refused generation files={refused_file}{flip_ev}, sbverify refusal: {b2_info.get('neg_reason', '')}"
         emit_row("B5", c, "PASS" if ok else "FAIL", ev)
 
     # B6: S4
@@ -497,20 +502,31 @@ def cmd_evaluate(args):
     ev = f"mismatched publish rejected={pub_refused}, boot storage images={gen_count} (only os-1), boot 1={id1}"
     emit_row("B8", "S8", "PASS" if ok else "FAIL", ev)
 
+    # B9: S10, S11 (layout profiles)
+    # The parameter in the unsigned entry reaches the kernel without Secure Boot (the
+    # control: the entry really was used) and not with it.
+    for c, want in (("S10", False), ("S11", True)) if args.layout == "profiles" else ():
+        bt = data[c]["boots"].get(1)
+        m = re.search(r"^CMDLINE: (.*)$", clean_ansi(bt["log"]), re.M) if bt else None
+        got = m is not None and "vintner.injected=1" in m.group(1).split()
+        emit_row("B9", c, "PASS" if m and got == want else "FAIL",
+                 f"vintner.injected=1 on the command line: {got} (expected {want}); cmdline: {m.group(1) if m else 'missing'}")
+
     # Final Gate Verification
     print("=== Final Gate Check ===")
     with open(results_file) as f:
         rows = [l.strip().split("\t") for l in f if l.strip() and not l.startswith("ID\t")]
 
     expected_pairs = (
-        [("B1", c) for c in CASES] +
-        [("B2", c) for c in CASES] +
-        [("B3", c) for c in CASES] +
+        [("B1", c) for c in cases] +
+        [("B2", c) for c in cases] +
+        [("B3", c) for c in cases] +
         [("B4", "S0")] +
         [("B5", c) for c in ("S1", "S2", "S3")] +
         [("B6", "S4")] +
         [("B7", c) for c in ("S5", "S6", "S7", "S9")] +
-        [("B8", "S8")]
+        [("B8", "S8")] +
+        [("B9", c) for c in cases if c in ("S10", "S11")]
     )
 
     seen = {}
@@ -589,6 +605,7 @@ def main():
     p_eval = subparsers.add_parser("evaluate")
     p_eval.add_argument("--out-dir", required=True)
     p_eval.add_argument("--results-file", required=True)
+    p_eval.add_argument("--layout", choices=("separate", "profiles"), default="separate")
 
     args = parser.parse_args()
     if args.cmd == "run-boot":

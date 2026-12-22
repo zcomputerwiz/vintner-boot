@@ -249,6 +249,14 @@ IFS= read -r -d '' GUEST_T4 <<'EOS' || true
 P "=== T4-BEGIN"
 vstat PRE
 apt-get update -q > /tmp/apt.log 2>&1
+# The image is pinned, but the security archive lists only its newest kernel: when the
+# headers of the image's kernel are gone from it, take them from Debian's own snapshot
+# (signed like the archive; its Release file is past its Valid-Until by nature).
+if ! apt-cache show "linux-headers-$ABI" > /dev/null 2>&1; then
+  P "APT-SNAPSHOT: linux-headers-$ABI"
+  echo "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://snapshot.debian.org/archive/debian-security/20261201T000000Z trixie-security main" > /etc/apt/sources.list.d/snapshot.list
+  apt-get update -q >> /tmp/apt.log 2>&1
+fi
 apt-get install -y -q dkms build-essential "linux-headers-$ABI" >> /tmp/apt.log 2>&1; P "APT-RC: $?"
 tail -3 /tmp/apt.log | sed 's/^/APT-LOG: /' > /dev/ttyS0
 vstat MID
