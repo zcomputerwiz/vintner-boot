@@ -290,7 +290,7 @@ for fw in bios uefi; do
 	else
 		entry=$(sed -n 's/^LOADER_ENTRY_SELECTED: \(.*\)$/\1/p' <<<"$clean" | head -n 1 || true)
 		case "$entry" in
-			vintner-os-1*) record "I4-uefi-boots-generation-1" PASS "systemd-boot selected $entry" ;;
+			vintner-os-1*.conf) record "I4-uefi-boots-generation-1" PASS "systemd-boot selected $entry" ;;
 			*) record "I4-uefi-boots-generation-1" FAIL "systemd-boot selected '${entry:-nothing}', see boot-uefi.log" ;;
 		esac
 	fi

@@ -54,7 +54,7 @@ for tp in "${POINTS[@]}"; do
 	if ! grep -a -q -F "$tp" "$TAGGED_BIN"; then echo "FAIL: the tagged binary lacks '$tp'" >&2; exit 1; fi
 done
 
-# --- the golden disk: os-1 GOOD (original layout), the profiles layout opted in, the tagged binary ---
+# --- the golden disk: os-1 GOOD (original layout), then the default layout, the tagged binary ---
 PREP_RAW="$OUT/prep.raw"
 PREP_VARS="$OUT/prep-vars.fd"
 cp --sparse=always "$BASE_RAW" "$PREP_RAW"
@@ -73,7 +73,7 @@ sudo chmod 0755 "$MNT/usr/sbin/vintner"
 sudo ln -sf /usr/sbin/vintner "$MNT/usr/bin/vintner"
 sudo chmod 0755 "$MNT/etc/kernel/postinst.d/zz-vintner" "$MNT/etc/initramfs/post-update.d/zz-vintner"
 sudo mkdir -p "$MNT/etc/vintner/variants.d"
-echo profiles | sudo tee "$MNT/etc/vintner/layout" > /dev/null
+sudo rm "$MNT/etc/vintner/layout" # it said "separate": from here on the default applies
 printf 'title=Safe Mode\ntokens=wexmode=safe\n' | sudo tee "$MNT/etc/vintner/variants.d/safe.conf" > /dev/null
 sudo umount "$MNT"
 sudo losetup -d "$LOOP"

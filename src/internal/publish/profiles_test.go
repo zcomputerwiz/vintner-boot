@@ -187,13 +187,48 @@ func TestPublishLayoutChangeMakesANewGeneration(t *testing.T) {
 	rootDir, bs, m := setupTestEnv(t, "uefi")
 	setupKernelFiles(t, rootDir, "abi-2")
 	o := profileOpts(rootDir, bs, m, "abi-2", profileBuilder{}, &bytes.Buffer{})
-	o.Layout = ""
+	o.Layout = LayoutSeparate
 	if _, err := Publish(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
 	res, err := Publish(context.Background(), profileOpts(rootDir, bs, m, "abi-2", profileBuilder{}, &bytes.Buffer{}))
 	if err != nil || res.Unchanged || res.Generation != 3 {
 		t.Fatalf("%+v, %v", res, err)
+	}
+}
+
+// The default is not a change: a machine whose newest image is in the original
+// layout gets no new generation from an upgrade of vintner alone, and moves to the
+// profiles layout with the next kernel.
+func TestPublishDefaultLayoutKeepsAnUnchangedImage(t *testing.T) {
+	rootDir, bs, m := setupTestEnv(t, "uefi")
+	setupKernelFiles(t, rootDir, "abi-2")
+	publish := func(abi, layout string) *Result {
+		t.Helper()
+		o := profileOpts(rootDir, bs, m, abi, profileBuilder{}, &bytes.Buffer{})
+		o.Layout = layout
+		res, err := Publish(context.Background(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	publish("abi-2", LayoutSeparate)
+	if res := publish("abi-2", ""); !res.Unchanged || res.Generation != 2 {
+		t.Fatalf("the default layout alone published: %+v", res)
+	}
+	setupKernelFiles(t, rootDir, "abi-3")
+	if res := publish("abi-3", ""); res.Unchanged || res.Generation != 3 {
+		t.Fatalf("a new kernel: %+v", res)
+	}
+	mf, err := manifest.Load(filepath.Join(bs, "vintner", "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, img := range mf.Images {
+		if want := map[int]string{2: "", 3: LayoutProfiles}[img.Generation]; img.Generation > 1 && img.Layout != want {
+			t.Errorf("generation %d: layout %q, want %q", img.Generation, img.Layout, want)
+		}
 	}
 }
 
@@ -207,16 +242,21 @@ func TestPublishUnknownLayout(t *testing.T) {
 	}
 }
 
-// The hooks run vintner publish without a flag: /etc/vintner/layout opts in, the
-// flag wins, and anything else is refused rather than guessed at.
+// The hooks run vintner publish without a flag: the layout is profiles unless
+// /etc/vintner/layout says separate, the flag wins, and anything else is refused
+// rather than guessed at.
 func TestPublishLayoutFile(t *testing.T) {
 	for _, tt := range []struct {
 		file, flag string
 		profiles   bool
 		wantErr    bool
 	}{
-		{"", "", false, false},
+		{"", "", true, false},
+		{"\n", "", true, false},
 		{"profiles\n", "", true, false},
+		{"separate\n", "", false, false},
+		{"separate\n", "profiles", true, false},
+		{"profiles\n", "separate", false, false},
 		{"profiles\n", "other", false, true},
 		{"other\n", "", false, true},
 	} {

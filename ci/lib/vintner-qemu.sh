@@ -180,7 +180,7 @@ if sha256_bytes(read_at(raw_disk, bbp_offset, bbp_size)) != sha256_bytes(read_at
 
 # 3. Boot storage files, UKIs compared without their +N-M counter
 def normalize_bs_path(p):
-    return re.sub(r"^(.*vintner-[^+]+)\+\d+(-\d+)?(\.efi)$", r"\1\3", p)
+    return re.sub(r"^(.*vintner-[^+]+)\+\d+(-\d+)?(\.efi|\.conf)$", r"\1\3", p)
 
 def get_bs_files(disk):
     res = {}
@@ -247,7 +247,7 @@ cmdline_has_bs = f"vintner.bootstorage=PARTUUID={bs_partuuid}" in b2_cmdline.spl
 grub_tries = re.findall(r"vintner: trying (\S+)", b2_text)
 
 if firmware == "uefi":
-    loader_says = re.sub(r"(\+\d+(-\d+)?)?\.efi$", "", b2_entry) == "vintner-os-1"
+    loader_says = re.sub(r"(\+\d+(-\d+)?)?\.(efi|conf)$", "", b2_entry) == "vintner-os-1"
 else:
     loader_says = grub_tries[:1] == ["os-1"]
 boot2_vintner = cmdline_has_bs and b2_bless and loader_says

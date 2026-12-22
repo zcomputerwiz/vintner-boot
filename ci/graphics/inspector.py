@@ -352,7 +352,7 @@ def get_booted(log_path, firmware):
         m = re.search(r"^LOADER_ENTRY_SELECTED:[ \t]*(.+)$", text, re.M)
         if m:
             entry = m.group(1).strip().replace("\\", "/").split("/")[-1]
-            m_gen = re.fullmatch(r"vintner-os-(\d+)(\+\d+(-\d+)?)?\.efi", entry)
+            m_gen = re.fullmatch(r"vintner-os-(\d+)(\+\d+(-\d+)?)?\.(?:efi|conf)", entry)
             if m_gen:
                 return f"os-{m_gen.group(1)}"
             if "recovery-a" in entry:
@@ -360,10 +360,10 @@ def get_booted(log_path, firmware):
             if "recovery-b" in entry:
                 return "recovery-b"
             return entry or "none"
-        m_var = re.search(r"LoaderBootCountPath[^\n]*\\([^\\]+\.efi)", text)
+        m_var = re.search(r"LoaderBootCountPath[^\n]*\\([^\\]+\.(?:efi|conf))", text)
         if m_var:
             entry = m_var.group(1)
-            m_gen = re.fullmatch(r"vintner-os-(\d+)(\+\d+(-\d+)?)?\.efi", entry)
+            m_gen = re.fullmatch(r"vintner-os-(\d+)(\+\d+(-\d+)?)?\.(?:efi|conf)", entry)
             if m_gen:
                 return f"os-{m_gen.group(1)}"
         return "none"

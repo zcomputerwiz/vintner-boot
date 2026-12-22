@@ -39,7 +39,7 @@ trap cleanup EXIT
 VINTNER_BIN="$OUT/vintner"
 [ -f "$VINTNER_BIN" ] || (cd src && CGO_ENABLED=0 go build -o "../$VINTNER_BIN" ./cmd/vintner)
 
-# --- the golden disk: os-1 GOOD (original layout), the profiles layout opted in ---
+# --- the golden disk: os-1 GOOD (original layout), then the default layout ---
 PREP_RAW="$OUT/prep.raw"
 PREP_VARS="$OUT/prep-vars.fd"
 cp --sparse=always "$BASE_RAW" "$PREP_RAW"
@@ -58,7 +58,7 @@ sudo chmod 0755 "$MNT/usr/sbin/vintner"
 sudo ln -sf /usr/sbin/vintner "$MNT/usr/bin/vintner"
 sudo chmod 0755 "$MNT/etc/kernel/postinst.d/zz-vintner" "$MNT/etc/initramfs/post-update.d/zz-vintner"
 sudo mkdir -p "$MNT/etc/vintner/variants.d"
-echo profiles | sudo tee "$MNT/etc/vintner/layout" > /dev/null
+sudo rm "$MNT/etc/vintner/layout" # it said "separate": from here on the default applies
 printf 'title=Safe Mode\ntokens=wexmode=safe\n' | sudo tee "$MNT/etc/vintner/variants.d/safe.conf" > /dev/null
 sudo umount "$MNT"
 sudo losetup -d "$LOOP"

@@ -199,9 +199,10 @@ type Options struct {
 	// KernelCmdlineFile holds the product's kernel command-line options (WO-0010
 	// 4.2); default <RootDir>/etc/kernel/cmdline.
 	KernelCmdlineFile string
-	// Layout is "" for the original UEFI layout (one UKI per variant) or
-	// "profiles" for ADR-0004's (one multi-profile UKI, Type #1 entries). It falls
-	// back to "" with a message when ukify is older than systemd 257.
+	// Layout is the UEFI layout: LayoutProfiles (ADR-0004: one multi-profile UKI,
+	// Type #1 entries), LayoutSeparate (one UKI per variant), or "" for what
+	// LayoutFile says and else LayoutProfiles. LayoutProfiles falls back to
+	// LayoutSeparate with a message when ukify is older than systemd 257.
 	Layout string
 	// InitialCmdline is the command line of the first image. It is used only when
 	// the manifest has no image yet (vintner install); otherwise the newest
@@ -781,7 +782,7 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 	// view predates the reconcile actions, which touch only staging and grubenv.
 	isBIOS := (m.Firmware == "bios" || m.Firmware == "both")
 	isUEFI := (m.Firmware == "uefi" || m.Firmware == "both")
-	layout, err := chooseLayout(opts.Layout, rootDir)
+	layout, layoutChosen, err := chooseLayout(opts.Layout, rootDir)
 	if err != nil {
 		return nil, err
 	}
@@ -799,6 +800,9 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 	if profilesLayout {
 		wantLayout = LayoutProfiles
 	}
+	// A layout nobody chose is no reason to publish: a machine whose images are in
+	// the other layout moves to the default with its next real change.
+	sameLayout := func(img *manifest.Image) bool { return !isUEFI || !layoutChosen || img.Layout == wantLayout }
 	if newestSameABI != nil && (newestSameABI.State == "TRYING" || newestSameABI.State == "GOOD") &&
 		v.FilesVerify(*newestSameABI, isUEFI, isBIOS) {
 		currentKernelSHA, err := fileSHA256(vmlinuzPath)
@@ -815,7 +819,7 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 			}
 		}
 
-		if err == nil && expectedKernelSHA != "" && expectedKernelSHA == currentKernelSHA && newestSameABI.Cmdline == baseCmdline && newestSameABI.Layout == wantLayout &&
+		if err == nil && expectedKernelSHA != "" && expectedKernelSHA == currentKernelSHA && newestSameABI.Cmdline == baseCmdline && sameLayout(newestSameABI) &&
 			(sameVariants(newestSameABI.Variants, wantVariants) || variantsDidNotFit(newestSameABI, wantVariants, diskChecker, bootStorageDir)) {
 			currentInitrdSHA, err := fileSHA256(initrdPath)
 			if err == nil {
