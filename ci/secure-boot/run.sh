@@ -664,6 +664,8 @@ EOF
 		--bs-offset "$BS_OFFSET" \
 		--vintner-bin "$VINTNER_BIN" \
 		--out-prefix "$OUT/${CASE}-read-post"
+	# The evaluation reads the JSON and the logs: a disk per case would add up to 20 GB.
+	rm -f "$CASE_DISK"
 done
 
 # --- 7. Evaluation and Final Gate (§5) ---------------------------------------
