@@ -145,7 +145,8 @@ func (e *Error) Unwrap() error { return e.Err }
 var (
 	machineIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	// Directories of the ESP that are not another operating system's: the removable
-	// path, vintner's own, and Debian's stock loader, which the installer removes.
+	// path, vintner's own, and Debian's stock loader, which the installer removes
+	// unless otherDebian says that it is another Debian's.
 	ownESPDirs = map[string]bool{"boot": true, "vintner": true, "debian": true}
 )
 
@@ -760,6 +761,13 @@ func (d *deployer) cutoverESP() error {
 	other, err := otherSystemOnESP(d.ESPDir)
 	if err != nil {
 		return d.fail("ESP", err)
+	}
+	if !other {
+		id, err := otherDebian(d.ESPDir, d.TargetDir, d.Layout.RootUUID)
+		if err != nil {
+			return d.fail("ESP", err)
+		}
+		other = id != ""
 	}
 	if other {
 		fmt.Fprintln(d.Log, "  another operating system uses the ESP: the removable path EFI/BOOT/BOOTX64.EFI is left alone")

@@ -257,7 +257,7 @@ func TestRemoveStockInAChroot(t *testing.T) {
 		}
 		return sr.Run(ctx, name, args...)
 	})
-	if _, err := RemoveStock(context.Background(), rr, "/mnt/target", ""); err != nil {
+	if _, err := RemoveStock(context.Background(), rr, "/mnt/target", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 2 || calls[0][0] != "chroot" || calls[0][1] != "/mnt/target" || calls[0][2] != "dpkg-query" || calls[1][0] != "chroot" || calls[1][3] != "DEBIAN_FRONTEND=noninteractive" {
@@ -320,7 +320,7 @@ func TestRemoveStockDistinguishesAFailedQueryFromNothingInstalled(t *testing.T) 
 	none := runnerFunc(func(context.Context, string, ...string) ([]byte, error) {
 		return []byte("dpkg-query: no packages found matching grub-pc"), exitCode1{}
 	})
-	if removed, err := RemoveStock(context.Background(), none, "/", ""); err != nil || len(removed) != 0 {
+	if removed, err := RemoveStock(context.Background(), none, "/", "", ""); err != nil || len(removed) != 0 {
 		t.Errorf("nothing installed: %v, %v", removed, err)
 	}
 	// Anything else is a failure, not "nothing to remove".
@@ -329,7 +329,7 @@ func TestRemoveStockDistinguishesAFailedQueryFromNothingInstalled(t *testing.T) 
 		"chroot failed": errors.New("exit status 127"),
 	} {
 		r := runnerFunc(func(context.Context, string, ...string) ([]byte, error) { return nil, err })
-		if _, got := RemoveStock(context.Background(), r, "/", ""); got == nil {
+		if _, got := RemoveStock(context.Background(), r, "/", "", ""); got == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}

@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+package install
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const otherFS = "11111111-2222-4333-8444-555555555555"
+
+// debianLoader puts a Debian loader on the ESP whose grub.cfg names a filesystem, as
+// grub-install writes it.
+func debianLoader(t *testing.T, esp, fs string) string {
+	t.Helper()
+	dir := filepath.Join(esp, "EFI/debian")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "shimx64.efi"), []byte("shim"), 0o644)
+	cfg := "search.fs_uuid " + fs + " root \nset prefix=($root)'/boot/grub'\nconfigfile $prefix/grub.cfg\n"
+	if err := os.WriteFile(filepath.Join(dir, "grub.cfg"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestAnotherDebiansLoaderStays(t *testing.T) {
+	e, sr, f, log := fullEnv(t, "uefi")
+	sr.installed = []string{"shim-signed"}
+	f.Options.EFIVarDir = efivarEnv(t, e)
+	os.MkdirAll(filepath.Join(e.target, "boot/efi"), 0o755)
+	os.MkdirAll(filepath.Join(e.esp, "EFI/BOOT"), 0o755)
+	os.WriteFile(filepath.Join(e.esp, "EFI/BOOT/BOOTX64.EFI"), []byte("the other Debian's"), 0o644)
+	dir := debianLoader(t, e.esp, otherFS)
+	var purge []string
+	f.Runner = runnerFunc(func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "unshare" {
+			purge = args
+			return nil, nil
+		}
+		return sr.Run(ctx, name, args...)
+	})
+	if _, err := Install(context.Background(), f); err != nil {
+		t.Fatal(err)
+	}
+	if string(read(t, filepath.Join(dir, "shimx64.efi"))) != "shim" {
+		t.Error("the other Debian's loader was changed")
+	}
+	if string(read(t, filepath.Join(e.esp, "EFI/BOOT/BOOTX64.EFI"))) != "the other Debian's" {
+		t.Error("BOOTX64.EFI was replaced although another Debian uses the ESP")
+	}
+	if !strings.Contains(log.String(), "belongs to another Debian (its grub.cfg names filesystem "+otherFS) {
+		t.Errorf("the log does not say why EFI/debian stayed:\n%s", log)
+	}
+	// The packages go, but where their scripts cannot see the ESP.
+	got := strings.Join(purge, " ")
+	if len(sr.apt) != 0 || !strings.Contains(got, "mount -t tmpfs") || !strings.Contains(got, filepath.Join(e.target, "boot/efi")+" chroot "+e.target+" env") || !strings.HasSuffix(got, "purge shim-signed") {
+		t.Errorf("the purge ran as %q, and beside the ESP as %v", got, sr.apt)
+	}
+}
+
+func TestTheTargetsOwnDebianLoaderIsRemoved(t *testing.T) {
+	const bootFS = "22222222-2222-4333-8444-555555555555"
+	for name, c := range map[string]struct{ fs, fstab string }{
+		"root filesystem":        {strings.ToUpper(rootFS), ""},
+		"separate /boot":         {bootFS, "# boot\nUUID=" + bootFS + " /boot ext4 defaults 0 2\n"},
+		"separate /boot, a path": {bootFS, "/dev/disk/by-uuid/" + bootFS + " /boot ext4 defaults 0 2\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, sr, f, _ := fullEnv(t, "uefi")
+			sr.installed = []string{"shim-signed"}
+			os.WriteFile(filepath.Join(e.target, "etc/fstab"), []byte(c.fstab), 0o644)
+			dir := debianLoader(t, e.esp, c.fs)
+			if _, err := Install(context.Background(), f); err != nil {
+				t.Fatal(err)
+			}
+			if exists(dir) || len(sr.apt) != 1 {
+				t.Errorf("the target's own stock loader stayed (EFI/debian %v, apt %v)", exists(dir), sr.apt)
+			}
+			if !exists(filepath.Join(e.esp, "EFI/BOOT/BOOTX64.EFI")) {
+				t.Error("the removable path was not taken over")
+			}
+		})
+	}
+}

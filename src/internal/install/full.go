@@ -53,7 +53,7 @@ type FullOptions struct {
 //  1. deploy vintner's files (Stage), without changing how the machine boots;
 //  2. publish generation 1 with an explicit command line and root identity;
 //  3. take booting over (Cutover) and read it all back;
-//  4. remove \EFI\debian and purge the stock loader packages, but only when
+//  4. remove \EFI\debian (unless it is another Debian's) and purge the stock loader packages, but only when
 //     booting really starts vintner now;
 //  5. verify again.
 //
@@ -159,7 +159,7 @@ func finish(ctx context.Context, f FullOptions, dep *Deployment) (*Result, error
 	if took, why := dep.TookOver(); !took {
 		dep.d.rec("the stock loaders were left in place: %s", why)
 	} else {
-		removed, err := RemoveStock(ctx, f.Runner, f.TargetDir, f.ESPDir)
+		removed, err := RemoveStock(ctx, f.Runner, f.TargetDir, f.ESPDir, dep.d.Layout.RootUUID)
 		for _, r := range removed {
 			dep.d.rec("%s", r)
 		}
@@ -332,10 +332,21 @@ func Cmdline(rootFSUUID, bootStoragePartUUID, product string) (string, error) {
 // because the removal script of shim-signed runs grub-install on an
 // EFI-booted system while it exists, then the stock loader packages that are
 // installed, with --allow-remove-essential (grub-efi-amd64-signed is
-// Protected: yes). It returns what it removed.
-func RemoveStock(ctx context.Context, r Runner, target, espDir string) ([]string, error) {
+// Protected: yes). It returns what it did. \EFI\debian stays when it belongs to
+// another Debian (otherDebian), and the packages are then removed out of sight of
+// the ESP. rootFSUUID is the target's root filesystem.
+func RemoveStock(ctx context.Context, r Runner, target, espDir, rootFSUUID string) ([]string, error) {
 	var removed []string
+	other := ""
 	if espDir != "" {
+		var err error
+		if other, err = otherDebian(espDir, target, rootFSUUID); err != nil {
+			return nil, err
+		}
+	}
+	if other != "" {
+		removed = append(removed, "left EFI/debian on the ESP alone: it belongs to another Debian (its grub.cfg names filesystem "+other+")")
+	} else if espDir != "" {
 		ents, err := os.ReadDir(filepath.Join(espDir, "EFI"))
 		if err == nil {
 			for _, e := range ents {
@@ -348,10 +359,14 @@ func RemoveStock(ctx context.Context, r Runner, target, espDir string) ([]string
 			}
 		}
 	}
+	hideESP := false
 	run := func(name string, args ...string) ([]byte, error) {
 		if target != "" && target != "/" {
 			args = append([]string{target, name}, args...)
 			name = "chroot"
+		}
+		if hideESP {
+			name, args = withoutESP(target, name, args)
 		}
 		return r.Run(ctx, name, args...)
 	}
@@ -375,6 +390,7 @@ func RemoveStock(ctx context.Context, r Runner, target, espDir string) ([]string
 		return removed, nil
 	}
 	args := append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "-y", "--allow-remove-essential", "purge"}, installed...)
+	hideESP = other != ""
 	if o, err := run("env", args...); err != nil {
 		return removed, fmt.Errorf("apt-get purge %s: %w: %s", strings.Join(installed, " "), err, strings.TrimSpace(string(o)))
 	}
