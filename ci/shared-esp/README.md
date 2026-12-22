@@ -2,25 +2,32 @@
 
 `run.sh` proves that `vintner install` can share an ESP (R13; [layout 4](../../examples/disk-layouts/README.md)): other systems' files stay as they are, and those systems still start.
 
-The installer runs inside a Debian 13 guest that OVMF started, so it writes real UEFI boot entries. The ESP is 100 MiB, the size Windows Setup makes. It holds `\EFI\Microsoft\Boot`, a `\EFI\BOOT\BOOTX64.EFI` from Windows and `\EFI\debian`, and the firmware has a boot entry for each system. The disk is a virtio disk, and Secure Boot is off.
+The installer runs inside a Debian 13 guest that OVMF started, so it writes real UEFI boot entries. The ESP is 100 MiB, the size Windows Setup makes. It holds `\EFI\Microsoft\Boot`, a `\EFI\BOOT\BOOTX64.EFI` from Windows and `\EFI\debian`, and the firmware has a boot entry for each system. The disk is a virtio disk. Secure Boot is off in `own` and `other`.
 
 | Scenario | `\EFI\debian` is |
 |---|---|
 | `own` | the stock loader of the system that is converted |
 | `other` | another Debian's: its `grub.cfg` names a filesystem that the converted system does not have. The converted system has `shim-signed` installed, whose removal script runs `grub-install` when it finds `\EFI\debian` |
+| `secure-boot` | a real second Debian's, on its own partition, with Debian's own signed shim and GRUB. vintner is installed with `--secure-boot B`; then Secure Boot is turned on with Microsoft's certificates in `db`, as on a PC as sold, and the machine key is confirmed in MokManager |
 
 | Row | Pass when |
 |---|---|
+| 0 | `secure-boot` only: with two Debian systems on the disk and no `--root-partuuid`, `vintner install` refuses (L7) |
 | 1 | `vintner install` exits 0 |
 | 2 | `BootOrder` starts with the vintner entry |
 | 3 | the converted system's stock loader packages are purged |
 | 4 | every file that is not vintner's has the same hash as before (`own`: except `\EFI\debian`, which is gone) |
-| 5 | the next start boots generation 1, and it is blessed `GOOD` |
+| 4b | `secure-boot` only: after MokManager, the machine certificate is in shim's list |
+| 5 | the next start boots generation 1, and it is blessed `GOOD`; `secure-boot`: with Secure Boot on and no health report about it |
 | 6 | Windows' boot entry starts Windows' loader |
 | 7 | the start after that boots vintner again |
-| 8 | `other` only: the other Debian's boot entry starts its loader |
+| 8 | `other`: the other Debian's boot entry starts its loader; `secure-boot`: that Debian boots from its own root with Secure Boot on |
 | 9 | as row 4, after all the starts |
 
-**Stand-ins.** Windows and the other Debian are kernels whose command line names the system; they have no root, so they print that line and reset. What the row proves is which file the firmware starts and that nothing changed it. Not covered: a real Windows (which can put its own entry first again; `vintner bless` reports that and `vintner boot-entry` repairs it), real firmware, and Secure Boot on a shared ESP.
+**Stand-ins.** In `own` and `other`, Windows and the other Debian are kernels whose command line names the system; they have no root, so they print that line and reset. What the row proves is which file the firmware starts and that nothing changed it. In `secure-boot` the other Debian is real, and Windows is a stand-in signed with a test key that is in `db`, unless there is an ISO.
+
+**A real Windows, locally.** With `WINDOWS_ISO=<a Windows 11 installation image>`, `secure-boot` starts Windows PE from that image through Microsoft's own signed boot manager on the shared ESP. Windows PE itself reports that Secure Boot is on. The ESP is 800 MiB then, because Windows PE has to lie on it. Nothing is installed and nothing from the image is in this repository, so CI does not run this. Last run 2026-12-22 with Windows 11 build 26100.9457: all rows PASS.
+
+Not covered: an installed Windows (which can put its own entry first again; `vintner bless` reports that and `vintner boot-entry` repairs it), BitLocker, real firmware, tier A on a shared ESP, and installing while Secure Boot is already on (here it is turned on after the install).
 
 Run it with `ci/shared-esp/run.sh`, or one scenario with `ci/shared-esp/run.sh other`. Results are in `ci/out/shared-esp/results.tsv`.

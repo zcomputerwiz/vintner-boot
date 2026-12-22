@@ -8,18 +8,29 @@
 #   other  EFI/debian belongs to another Debian (its grub.cfg names another filesystem),
 #          and the converted system has shim-signed installed, whose removal script runs
 #          grub-install when it finds EFI/debian
+#   secure-boot  as other, installed with --secure-boot B and then run with Secure Boot on.
+#          The other Debian is a real one on its own partition, with Debian's own signed
+#          loaders. With WINDOWS_ISO, Windows is real too: see below.
 #
-# The other systems are stand-ins: a kernel whose command line names it, and which has no
-# root, so it prints that line, panics and resets.
+# Otherwise the other systems are stand-ins: a kernel whose command line names it, and which
+# has no root, so it prints that line, panics and resets.
 #
-# Needs: root (sudo), qemu-system-x86, qemu-utils, ovmf, mtools, sfdisk, a network.
-# Usage: ci/shared-esp/run.sh [own|other]...   (writes ci/out/shared-esp/results.tsv)
+# WINDOWS_ISO (not used in CI): a Windows 11 installation image. The secure-boot scenario then
+# starts Windows PE from it through Microsoft's own boot manager on the ESP, which is 800 MiB
+# because Windows PE has to lie on it. Nothing is installed. Needs wimlib-imagex (wimtools).
+#
+# Needs: root (sudo), qemu-system-x86, qemu-utils, ovmf, mtools, sfdisk, openssl, sbsigntool,
+# python3-virt-firmware, a network.
+# Usage: ci/shared-esp/run.sh [own|other|secure-boot]...   (writes ci/out/shared-esp/results.tsv)
 # shellcheck disable=SC2024 # the logs are written by this user into OUT; sudo is for the chroot
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 SCENARIOS=("$@")
-[ $# -gt 0 ] || SCENARIOS=(own other)
+[ $# -gt 0 ] || SCENARIOS=(own other secure-boot)
+has_sb() { [[ " ${SCENARIOS[*]} " == *" secure-boot "* ]]; }
+WINDOWS_ISO=${WINDOWS_ISO:-}
+has_sb || WINDOWS_ISO=
 OUT=ci/out/shared-esp
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
@@ -89,20 +100,72 @@ for p in json.load(sys.stdin)["partitiontable"]["partitions"]:
     if p["type"].upper().startswith(sys.argv[1]):
         print(p["node"][len(p["node"].rstrip("0123456789")):] if sys.argv[2] == "number" else p[sys.argv[2]])' "$1" "$2"
 }
+append() { # size-in-MiB type [uuid]: a partition after the last one
+	local start
+	truncate -s "+$(($1 + 2))M" "$BASE"
+	start=$(sfdisk -J "$BASE" | python3 -c 'import json, sys
+e = max(p["start"] + p["size"] for p in json.load(sys.stdin)["partitiontable"]["partitions"])
+print((e + 2047) // 2048 * 2048)')
+	echo "start=$start, size=$1MiB, type=$2${3:+, uuid=$3}" | sfdisk -q --append "$BASE"
+}
+ROOT_TYPE=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709
+ROOT_PARTUUID=$(part "$ROOT_TYPE" uuid)
+if has_sb; then # the other Debian: Debian's cloud image once more, on its own partition
+	OTHER_PARTUUID=$(tr '[:lower:]' '[:upper:]' < /proc/sys/kernel/random/uuid)
+	append 2943 "$ROOT_TYPE" "$OTHER_PARTUUID"
+fi
 ESP_NR=$(part C12A7328 number)
 ESP_OFF=$(($(part C12A7328 start) * 512))
 BS_OFF=$(($(part BC13C2FF start) * 512))
 rm -rf "$OUT/stock" && mkdir -p "$OUT/stock"
 mcopy -s -n -i "$BASE@@$ESP_OFF" ::/EFI/debian "$OUT/stock/" # Debian's own files, before the ESP is made again
-echo ", 100M" | sfdisk -q -N "$ESP_NR" "$BASE"
-mformat -i "$BASE@@$ESP_OFF" -F -T $((100 * 2048)) -v ESP ::
+ESP_MB=100
+if [ -n "$WINDOWS_ISO" ]; then # no room to grow where it is
+	ESP_MB=800
+	ESP_PARTUUID=$(part C12A7328 uuid)
+	sfdisk -q --delete "$BASE" "$ESP_NR"
+	append "$ESP_MB" C12A7328-F81F-11D2-BA4B-00A0C93EC93B "$ESP_PARTUUID"
+	ESP_NR=$(part C12A7328 number)
+	ESP_OFF=$(($(part C12A7328 start) * 512))
+else
+	echo ", ${ESP_MB}M" | sfdisk -q -N "$ESP_NR" "$BASE"
+fi
+mformat -i "$BASE@@$ESP_OFF" -F -T $((ESP_MB * 2048)) -v ESP ::
 mformat -i "$BASE@@$BS_OFF" -F -v BOOTSTORAGE ::
 
 LOOP=$(sudo losetup -P -f --show "$BASE")
+mkdir -p "$MNT"
+if has_sb; then
+	echo "=== the other Debian ==="
+	OTHER_NR=$(sfdisk -J "$BASE" | python3 -c 'import json, sys
+print([p["node"][len(p["node"].rstrip("0123456789")):] for p in json.load(sys.stdin)["partitiontable"]["partitions"] if p["uuid"] == sys.argv[1]][0])' "$OTHER_PARTUUID")
+	OTHER_UUID=$(cat /proc/sys/kernel/random/uuid)
+	STOCK_UUID=$(sudo blkid -s UUID -o value "${LOOP}p1")
+	sudo dd if="${LOOP}p1" of="${LOOP}p$OTHER_NR" bs=1M count=2943 conv=sparse status=none
+	sudo e2fsck -fy "${LOOP}p$OTHER_NR" >/dev/null || true
+	sudo tune2fs -U "$OTHER_UUID" "${LOOP}p$OTHER_NR" >/dev/null
+	sudo mount "${LOOP}p$OTHER_NR" "$MNT"
+	sudo sed -i "s/$STOCK_UUID/$OTHER_UUID/g; s/${ROOT_PARTUUID,,}/${OTHER_PARTUUID,,}/g" "$MNT/boot/grub/grub.cfg"
+	echo "PARTUUID=${OTHER_PARTUUID,,} / ext4 rw 0 1" | sudo tee "$MNT/etc/fstab" >/dev/null
+	sudo touch "$MNT/etc/cloud/cloud-init.disabled"
+	sudo tee "$MNT/etc/systemd/system/other-debian.service" >/dev/null <<'EOF'
+[Unit]
+Description=Shared ESP test, the other Debian
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo "OTHER-DEBIAN: root=$$(findmnt -no UUID /) sb=$$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c | tr -d " ")" > /dev/ttyS0'
+ExecStart=/bin/systemctl --no-block poweroff
+EOF
+	sudo ln -s /etc/systemd/system/other-debian.service "$MNT/etc/systemd/system/multi-user.target.wants/other-debian.service"
+	sudo ln -sf /dev/null "$MNT/etc/systemd/system/serial-getty@ttyS0.service"
+	sudo umount "$MNT"
+	sed "s/$STOCK_UUID/$OTHER_UUID/" "$OUT/stock/debian/grub.cfg" > "$OUT/other-grub.cfg"
+fi
 sudo e2fsck -fy "${LOOP}p1" >/dev/null || true
 sudo resize2fs "${LOOP}p1" >/dev/null 2>&1
 ROOT_UUID=$(sudo blkid -s UUID -o value "${LOOP}p1")
-mkdir -p "$MNT"
 sudo mount "${LOOP}p1" "$MNT"
 
 echo "=== installing packages in the guest ==="
@@ -153,14 +216,22 @@ if grep -q shared_esp=install /proc/cmdline; then
 	echo "STOCK-BEFORE: $(stock)"
 	mkdir -p /mnt/bs
 	mount "$(blkid -t LABEL=BOOTSTORAGE -o device)" /mnt/bs
-	/usr/sbin/vintner install --disk "$esp_disk" --firmware uefi --target / --esp /boot/efi --boot-storage /mnt/bs \
-		--payload-dir /root/vp/usr/lib/vintner/payloads --update-initramfs
+	read -ra args < /root/install-args
+	install=(/usr/sbin/vintner install --disk "$esp_disk" --firmware uefi --target / --esp /boot/efi --boot-storage /mnt/bs
+		--payload-dir /root/vp/usr/lib/vintner/payloads --update-initramfs "${args[@]}")
+	if [ -s /root/root-partuuid ]; then # two systems on the disk: without the name it must refuse
+		"${install[@]}" > /tmp/refusal 2>&1
+		echo "REFUSAL: exit $? $(grep -m1 refused /tmp/refusal)"
+		install+=(--root-partuuid "$(cat /root/root-partuuid)")
+	fi
+	"${install[@]}"
 	echo "INSTALL-RC: $?"
 	umount /mnt/bs
 	echo "STOCK-AFTER: $(stock)"
 else
 	f=/sys/firmware/efi/efivars/LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 	[ -r "$f" ] && echo "ENTRY: $(cat "$f" | tail -c +5 | tr -d '\0')"
+	echo "SB: $(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c | tr -d ' ')"
 	systemctl start vintner-bless.service
 	echo "STATUS: $(/usr/sbin/vintner status --json | tr -d ' \n')"
 fi
@@ -193,18 +264,85 @@ sudo ln -sf /etc/systemd/system/shared-esp.service "$MNT/etc/systemd/system/mult
 sudo ln -sf /dev/null "$MNT/etc/systemd/system/serial-getty@ttyS0.service"
 unmount_all
 
+# --- Secure Boot: keys, and Windows --------------------------------------------------
+K=$OUT/keys
+SHIM_GUID=605dab50-e046-4300-abb6-3dd810dd8b23
+OWNER=bbbbbbbb-cccc-dddd-eeee-ffffffffffff
+MOK_PASSWORD=vintner1
+if has_sb; then
+	mkdir -p "$K"
+	for n in pk windows; do
+		openssl req -new -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes -subj "/CN=vintner shared ESP test $n/" \
+			-keyout "$K/$n.key" -out "$K/$n.crt" 2>/dev/null
+	done
+	sbsign --key "$K/windows.key" --cert "$K/windows.crt" --output "$OUT/windows-signed.efi" "$OUT/windows.efi" 2>/dev/null
+fi
+WIN=$OUT/windows
+if [ -n "$WINDOWS_ISO" ] && [ ! "$WIN/boot.wim" -nt ci/shared-esp/run.sh ]; then
+	echo "=== Windows PE from $WINDOWS_ISO ==="
+	mkdir -p "$WIN"
+	sudo mount -o loop,ro "$WINDOWS_ISO" "$MNT"
+	cp -r --no-preserve=mode "$MNT/efi/microsoft/boot" "$WIN/"
+	cp --no-preserve=mode "$MNT/boot/boot.sdi" "$WIN/"
+	cp --no-preserve=mode "$MNT/efi/boot/bootx64.efi" "$WIN/bootmgfw.efi"
+	wimlib-imagex export "$MNT/sources/boot.wim" 1 "$WIN/part.wim" --boot >/dev/null
+	sudo umount "$MNT"
+	# Windows PE has no driver for the serial port: it reports on the disk that holds result.tag.
+	sed 's/$/\r/' > "$WIN/startnet.cmd" <<'EOF'
+@echo off
+wpeinit
+for /l %%n in (1,1,15) do (
+  for %%d in (C D E F G H I) do if exist %%d:\result.tag (
+    ver > %%d:\windows.txt
+    reg query HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State /v UEFISecureBootEnabled >> %%d:\windows.txt
+    wpeutil shutdown
+    exit
+  )
+  ping -n 2 127.0.0.1 >nul
+)
+wpeutil shutdown
+EOF
+	wimlib-imagex update "$WIN/part.wim" 1 --command="add '$WIN/startnet.cmd' /Windows/System32/startnet.cmd" >/dev/null 2>&1
+	mv "$WIN/part.wim" "$WIN/boot.wim"
+fi
+
 CODE_FD=/usr/share/OVMF/OVMF_CODE_4M.fd
 VARS_TEMPLATE=/usr/share/OVMF/OVMF_VARS_4M.fd
 ACCEL=tcg
 [ -w /dev/kvm ] && ACCEL=kvm
+machine() { # sets QEMU: the machine of this scenario, without a serial port
+	local type=q35,accel=$ACCEL code=$CODE_FD secure=()
+	if [ "$S" = secure-boot ]; then
+		type+=,smm=on code=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd secure=(-global "driver=cfi.pflash01,property=secure,value=on")
+	fi
+	QEMU=(qemu-system-x86_64 -machine "$type" -m 2048 -smp 2 -nodefaults -display none -monitor none -no-reboot "${secure[@]}"
+		-drive "if=pflash,format=raw,unit=0,file=$code,readonly=on" -drive "if=pflash,format=raw,unit=1,file=$OUT/$S-vars.fd"
+		-drive "file=$DISK,format=raw,if=virtio")
+}
 boot() { # name [qemu options]: one start of the machine, until it powers off or resets
 	local log=$OUT/$S-$1.log
 	shift
-	timeout 600 qemu-system-x86_64 -machine "q35,accel=$ACCEL" -m 2048 -smp 2 -nodefaults -display none \
-		-monitor none -serial "file:$log" -no-reboot \
-		-drive "if=pflash,format=raw,unit=0,file=$CODE_FD,readonly=on" -drive "if=pflash,format=raw,unit=1,file=$OUT/$S-vars.fd" \
-		-drive "file=$DISK,format=raw,if=virtio" "$@" || true
+	machine
+	timeout 600 "${QEMU[@]}" -serial "file:$log" "$@" || true
 	tr -d '\r' < "$log" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' > "$log.txt"
+}
+# Secure Boot on, as on a PC as sold: Microsoft's certificates in db (and the one of the
+# Windows stand-in). Then the first start: shim starts MokManager, and a person confirms.
+secure_boot_on() {
+	virt-fw-vars -i "$OUT/$S-vars.fd" -o "$OUT/$S-vars.fd" --enroll-cert "$K/pk.crt" --add-db "$OWNER" "$K/windows.crt" \
+		--secure-boot > "$OUT/$S-enroll.txt" 2>&1
+	machine
+	python3 ci/mok-chain/drive.py "$OUT/$S-mokmanager.log" 180 --step "Enroll MOK" "<DN><CR>" --step "View key 0" "<DN><CR>" \
+		--step "Enroll the key(s)?" "<DN><CR>" --step "Password" "$MOK_PASSWORD<CR>" --step "Reboot" "<CR>" -- "${QEMU[@]}" -serial stdio
+}
+key_enrolled() { # the machine certificate on the ESP is in shim's MokList
+	mcopy -o -n -i "$DISK@@$ESP_OFF" ::/EFI/vintner/machine-cert.cer "$OUT/$S-machine.cer"
+	virt-fw-vars -i "$OUT/$S-vars.fd" --output-json "$OUT/$S-vars.json" >/dev/null 2>&1
+	python3 - "$OUT/$S-vars.json" "$SHIM_GUID" "$OUT/$S-machine.cer" <<'EOF'
+import json, sys
+cert = open(sys.argv[3], "rb").read().hex()
+sys.exit(not any(v["name"] == "MokList" and v["guid"] == sys.argv[2] and cert in v["data"] for v in json.load(open(sys.argv[1]))["variables"]))
+EOF
 }
 # The files of the ESP that are not vintner's, with their hashes.
 others() {
@@ -222,19 +360,38 @@ order_starts_with() { # name description: the first entry of BootOrder has this 
 	first=$(sed -n 's/^NVRAM: BootOrder: \([0-9A-F]*\).*/\1/p' "$OUT/$S-$1.log.txt" | tail -n 1)
 	grep -q "^NVRAM: Boot$first\*\? $2" "$OUT/$S-$1.log.txt"
 }
-ran_other() { grep -aq "Command line:.*other_os=$2" "$OUT/$S-$1.log.txt"; }
-ran_vintner() { [[ "$(get "$1" ENTRY)" == vintner-os-1*.conf ]] && grep -q '"state":"GOOD"' "$OUT/$S-$1.log.txt"; }
+ran_other() {
+	grep -aq "Command line:.*other_os=$2" "$OUT/$S-$1.log.txt" &&
+		{ [ "$S" != secure-boot ] || grep -aq "secureboot: Secure boot enabled" "$OUT/$S-$1.log.txt"; }
+}
+ran_vintner() {
+	[[ "$(get "$1" ENTRY)" == vintner-os-1*.conf ]] && grep -q '"state":"GOOD"' "$OUT/$S-$1.log.txt" || return 1
+	[ "$S" != secure-boot ] || { [ "$(get "$1" SB)" = 1 ] && ! grep -aqi "secure_boot=off\|secure boot tier\|MOK list" "$OUT/$S-$1.log.txt"; }
+}
+vintner_evidence() { echo "$(get "$1" ENTRY), Secure Boot $(get "$1" SB)"; }
 
 for S in "${SCENARIOS[@]}"; do
 	echo "=== $S ==="
 	DISK=$OUT/$S.raw
 	cp --sparse=always "$BASE" "$DISK"
+	# own and other convert the only Debian root on the disk.
+	if has_sb && [ "$S" != secure-boot ]; then sfdisk -q --delete "$DISK" "$OTHER_NR"; fi
 	cp "$VARS_TEMPLATE" "$OUT/$S-vars.fd"
 	E="$DISK@@$ESP_OFF"
 	mmd -i "$E" ::/EFI ::/EFI/BOOT ::/EFI/Microsoft ::/EFI/Microsoft/Boot
-	mcopy -i "$E" "$OUT/windows.efi" ::/EFI/Microsoft/Boot/bootmgfw.efi
-	echo "stand-in for Windows' boot configuration" | mcopy -i "$E" - ::/EFI/Microsoft/Boot/BCD
-	mcopy -i "$E" "$OUT/windows.efi" ::/EFI/BOOT/BOOTX64.EFI # Windows Setup puts a copy there
+	WINDOWS_EFI=$OUT/windows.efi
+	[ "$S" != secure-boot ] || WINDOWS_EFI=$OUT/windows-signed.efi
+	if [ "$S" = secure-boot ] && [ -n "$WINDOWS_ISO" ]; then
+		WINDOWS_EFI=$WIN/bootmgfw.efi
+		mcopy -s -i "$E" "$WIN"/boot/* ::/EFI/Microsoft/Boot/
+		mmd -i "$E" ::/boot ::/sources
+		mcopy -i "$E" "$WIN/boot.sdi" ::/boot/
+		mcopy -i "$E" "$WIN/boot.wim" ::/sources/
+	else
+		echo "stand-in for Windows' boot configuration" | mcopy -i "$E" - ::/EFI/Microsoft/Boot/BCD
+	fi
+	mcopy -i "$E" "$WINDOWS_EFI" ::/EFI/Microsoft/Boot/bootmgfw.efi
+	mcopy -i "$E" "$WINDOWS_EFI" ::/EFI/BOOT/BOOTX64.EFI # Windows Setup puts a copy there
 	mcopy -s -i "$E" "$OUT/stock/debian" ::/EFI/
 	if [ "$S" = other ]; then
 		mcopy -o -i "$E" "$OUT/debian.efi" ::/EFI/debian/shimx64.efi
@@ -242,17 +399,29 @@ for S in "${SCENARIOS[@]}"; do
 		printf 'search.fs_uuid 11111111-2222-4333-8444-555555555555 root \nset prefix=($root)'"'/boot/grub'"'\nconfigfile $prefix/grub.cfg\n' \
 			| mcopy -o -i "$E" - ::/EFI/debian/grub.cfg
 	fi
+	[ "$S" != secure-boot ] || mcopy -o -i "$E" "$OUT/other-grub.cfg" ::/EFI/debian/grub.cfg
 	others > "$OUT/$S-before.txt"
 	NEXT='Windows Boot Manager'
 	[ "$S" = own ] || NEXT+=$'\ndebian'
 	LOOP=$(sudo losetup -P -f --show "$DISK")
 	sudo mount "${LOOP}p1" "$MNT"
 	printf -- '-\n%s\n' "$NEXT" | sudo tee "$MNT/root/next" >/dev/null
+	if [ "$S" = secure-boot ]; then
+		echo "$MOK_PASSWORD" | sudo tee "$MNT/root/mok-password" >/dev/null
+		echo "--secure-boot B --mok-password-file /root/mok-password" | sudo tee "$MNT/root/install-args" >/dev/null
+		echo "$ROOT_PARTUUID" | sudo tee "$MNT/root/root-partuuid" >/dev/null
+	else
+		echo | sudo tee "$MNT/root/install-args" >/dev/null
+	fi
 	unmount_all
 
 	# The installer runs in a system that UEFI started: QEMU hands its kernel to OVMF.
 	boot install -kernel "$OUT/vmlinuz" -initrd "$OUT/initrd.img" -append "root=UUID=$ROOT_UUID ro console=ttyS0,115200 shared_esp=install"
-	check "$S-1-install" "exit $(get install INSTALL-RC); $(grep -c . "$OUT/$S-before.txt") files of other systems on a 100 MiB ESP" \
+	if [ "$S" = secure-boot ]; then
+		check "$S-0-refuses-to-guess-the-root" "two Debian systems on the disk, no --root-partuuid: $(get install REFUSAL)" \
+			grep -q '^exit [1-9].*refused: L7:.*--root-partuuid' <<<"$(get install REFUSAL)"
+	fi
+	check "$S-1-install" "exit $(get install INSTALL-RC); $(grep -c . "$OUT/$S-before.txt") files of other systems on a $ESP_MB MiB ESP" \
 		[ "$(get install INSTALL-RC)" = 0 ]
 	check "$S-2-entry-first" "the vintner entry leads BootOrder: $(sed -n 's/^NVRAM: \(BootOrder.*\)/\1/p' "$OUT/$S-install.log.txt" | tail -n 1)" \
 		order_starts_with install "Vintner Boot"
@@ -266,13 +435,34 @@ for S in "${SCENARIOS[@]}"; do
 	fi
 	check "$S-4-other-files-unchanged" "differences: $(diff "$OUT/$S-want.txt" "$OUT/$S-after.txt" | grep '^[<>]' | awk '{print $1 $3}' | paste -sd' ')" \
 		cmp -s "$OUT/$S-want.txt" "$OUT/$S-after.txt"
+	if [ "$S" = secure-boot ]; then
+		rc=0
+		secure_boot_on || rc=$?
+		check "$S-4b-key-confirmed" "Secure Boot on; MokManager steps: exit $rc; the machine certificate is in shim's list" key_enrolled
+	fi
 	boot first
-	check "$S-5-vintner-boots" "$(get first ENTRY)" ran_vintner first
-	boot windows
-	check "$S-6-windows-still-boots" "through its own boot entry" ran_other windows windows
+	check "$S-5-vintner-boots" "$(vintner_evidence first)" ran_vintner first
+	if [ "$S" = secure-boot ] && [ -n "$WINDOWS_ISO" ]; then
+		R=$OUT/$S-result.raw
+		truncate -s 0 "$R" && truncate -s 64M "$R"
+		echo 'start=1MiB, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7' | sfdisk -q --label gpt "$R"
+		mformat -i "$R@@1M" -F -T $((62 * 2048)) ::
+		echo tag | mcopy -i "$R@@1M" - ::/result.tag
+		boot windows -vga std -cpu max -drive "file=$R,format=raw,if=ide"
+		windows=$(mtype -i "$R@@1M" ::/windows.txt 2>/dev/null | tr -d '\r' | awk 'NF' | tr -s ' ' | paste -sd' ')
+		check "$S-6-windows-still-boots" "a real Windows PE, through its own boot entry: $windows" \
+			grep -q 'Microsoft Windows.*UEFISecureBootEnabled REG_DWORD 0x1' <<<"$windows"
+	else
+		boot windows
+		check "$S-6-windows-still-boots" "through its own boot entry" ran_other windows windows
+	fi
 	boot back
-	check "$S-7-vintner-again" "$(get back ENTRY)" ran_vintner back
-	if [ "$S" = other ]; then
+	check "$S-7-vintner-again" "$(vintner_evidence back)" ran_vintner back
+	if [ "$S" = secure-boot ]; then
+		boot debian
+		check "$S-8-other-debian-still-boots" "a real Debian, through its own boot entry: $(get debian OTHER-DEBIAN)" \
+			[ "$(get debian OTHER-DEBIAN)" = "root=$OTHER_UUID sb=1" ]
+	elif [ "$S" = other ]; then
 		boot debian
 		check "$S-8-other-debian-still-boots" "through its own boot entry" ran_other debian debian
 	fi
