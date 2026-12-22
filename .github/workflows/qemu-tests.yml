@@ -80,6 +80,9 @@ jobs:
           - name: install
             run: ci/install/run.sh
             out: ci/out/install
+          - name: shared-esp
+            run: ci/shared-esp/run.sh
+            out: ci/out/shared-esp
           - name: root-luks
             run: ci/root-storage/run.sh luks
             out: ci/out/root-storage-luks
@@ -123,7 +126,7 @@ jobs:
           go-version-file: src/go.mod
 
       - name: Cache Debian image
-        if: matrix.name == 'uefi-bless' || matrix.name == 'bios-bless' || matrix.name == 'lifecycle-uefi' || matrix.name == 'lifecycle-bios' || matrix.name == 'fallback-uefi' || matrix.name == 'fallback-bios' || matrix.name == 'publish-uefi' || matrix.name == 'publish-bios' || matrix.name == 'candidate-uefi' || matrix.name == 'candidate-bios' || matrix.name == 'interrupt-uefi' || matrix.name == 'interrupt-bios' || matrix.name == 'profiles-uefi' || matrix.name == 'profiles-interrupt-uefi' || matrix.name == 'graphics-uefi' || matrix.name == 'graphics-bios' || matrix.name == 'secure-boot-uefi' || matrix.name == 'secure-boot-uefi-profiles' || matrix.name == 'secure-boot-b'
+        if: matrix.name == 'uefi-bless' || matrix.name == 'bios-bless' || matrix.name == 'lifecycle-uefi' || matrix.name == 'lifecycle-bios' || matrix.name == 'fallback-uefi' || matrix.name == 'fallback-bios' || matrix.name == 'publish-uefi' || matrix.name == 'publish-bios' || matrix.name == 'candidate-uefi' || matrix.name == 'candidate-bios' || matrix.name == 'interrupt-uefi' || matrix.name == 'interrupt-bios' || matrix.name == 'profiles-uefi' || matrix.name == 'profiles-interrupt-uefi' || matrix.name == 'graphics-uefi' || matrix.name == 'graphics-bios' || matrix.name == 'secure-boot-uefi' || matrix.name == 'secure-boot-uefi-profiles' || matrix.name == 'secure-boot-b' || matrix.name == 'shared-esp'
         uses: actions/cache@v6
         with:
           path: ci/out/cache/debian-13-genericcloud-amd64-20261001-2618.qcow2

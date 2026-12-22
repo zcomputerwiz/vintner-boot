@@ -90,7 +90,6 @@ for p in json.load(sys.stdin)["partitiontable"]["partitions"]:
         print(p["node"][len(p["node"].rstrip("0123456789")):] if sys.argv[2] == "number" else p[sys.argv[2]])' "$1" "$2"
 }
 ESP_NR=$(part C12A7328 number)
-BS_NR=$(part BC13C2FF number)
 ESP_OFF=$(($(part C12A7328 start) * 512))
 BS_OFF=$(($(part BC13C2FF start) * 512))
 rm -rf "$OUT/stock" && mkdir -p "$OUT/stock"
@@ -215,6 +214,8 @@ others() {
 	(cd "$d" && find . -type f ! -ipath './EFI/vintner/*' ! -ipath './loader/*' -print0 | sort -z | xargs -0 -r sha256sum)
 	rm -rf "$d"
 }
+# The packages whose scripts write to the ESP or the boot sector; grub-*-bin and grub-common stay.
+no_stock_packages() { ! tr ' ' '\n' <<<"$1" | grep -qxE 'shim-signed|grub-cloud-amd64|grub-pc|grub-efi-amd64|grub-efi-amd64-signed'; }
 get() { sed -n "s/^$2: //p" "$OUT/$S-$1.log.txt" | head -n 1; }
 order_starts_with() { # name description: the first entry of BootOrder has this description
 	local first
@@ -237,6 +238,7 @@ for S in "${SCENARIOS[@]}"; do
 	mcopy -s -i "$E" "$OUT/stock/debian" ::/EFI/
 	if [ "$S" = other ]; then
 		mcopy -o -i "$E" "$OUT/debian.efi" ::/EFI/debian/shimx64.efi
+		# shellcheck disable=SC2016 # $prefix is GRUB's
 		printf 'search.fs_uuid 11111111-2222-4333-8444-555555555555 root \nset prefix=($root)'"'/boot/grub'"'\nconfigfile $prefix/grub.cfg\n' \
 			| mcopy -o -i "$E" - ::/EFI/debian/grub.cfg
 	fi
@@ -255,7 +257,7 @@ for S in "${SCENARIOS[@]}"; do
 	check "$S-2-entry-first" "the vintner entry leads BootOrder: $(sed -n 's/^NVRAM: \(BootOrder.*\)/\1/p' "$OUT/$S-install.log.txt" | tail -n 1)" \
 		order_starts_with install "Vintner Boot"
 	check "$S-3-stock-packages-purged" "before: $(get install STOCK-BEFORE); after: $(get install STOCK-AFTER)" \
-		sh -c '! echo "$1" | grep -qE "shim-signed|grub-efi-amd64|grub-cloud|grub-pc( |$)"' _ "$(get install STOCK-AFTER)"
+		no_stock_packages "$(get install STOCK-AFTER)"
 	others > "$OUT/$S-after.txt"
 	if [ "$S" = own ]; then
 		grep -v '/EFI/debian/' "$OUT/$S-before.txt" > "$OUT/$S-want.txt"

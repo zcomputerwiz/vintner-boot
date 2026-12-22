@@ -139,6 +139,7 @@ This document lists what vintner-boot protects, from whom, and where v1 delibera
 - **Mitigation:**
   - vintner never writes `\EFI\Microsoft\` or Windows' boot entries.
   - It writes `\EFI\BOOT\BOOTX64.EFI` only when no other operating system uses the ESP (R13).
+  - It removes `\EFI\debian` only as the stock loader of the system it converts, not when the directory's `grub.cfg` names another Debian's filesystem. `ci/shared-esp` checks both, and that the other systems' files stay as they were and still start.
   - The health service (`vintner bless`) reports when `BootOrder` no longer starts with the vintner entry, or when that entry is missing (WO-0010 3.4, `docs/accepted-platforms.md`). It recreates the entry only through an explicit command, `vintner boot-entry`.
 - **Residual risk:** Firmware that resets `BootOrder` boots the other operating system until the operator acts.
 
