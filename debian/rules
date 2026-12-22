@@ -33,3 +33,7 @@ override_dh_strip:
 # the postinst would bless nothing real. It is enabled and runs at boot.
 override_dh_installsystemd:
 	dh_installsystemd --no-start --no-restart-after-upgrade
+
+# The changelog keeps one version; the packages get one that grows with every commit.
+override_dh_gencontrol:
+	v=$$(sh debian/version.sh) && dh_gencontrol -- -v"$$v"

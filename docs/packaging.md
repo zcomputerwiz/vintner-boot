@@ -2,6 +2,16 @@
 
 What `debian/` builds and why (WO-0010 2.1 to 2.4). The packages build with `dpkg-buildpackage -us -uc -b` on Debian 13 (Go 1.24, standard library only). The Go build needs no network, but the payload stage runs in every build of this source package (`vintner-core` included) and downloads the recovery packages unless `VINTNER_RECOVERY_DIR` is set (see below).
 
+## Versions
+The packages get a version that grows with every commit, so `apt` offers a newer build as an upgrade. `0.0.0+git20261222060049.3a180997` is the changelog's version, the commit's time in UTC and the start of its hash. `debian/version.sh` prints it. Both packages of a build have the same version, and building the same commit again gives the same one.
+
+- **Where the commit comes from:** `debian/source-commit` in a `git archive` (git fills it in, see `.gitattributes`), else the git checkout; a shallow clone and a submodule work too. Changed tracked files add `.dirty`.
+- **A copy of the files with neither** gets the changelog's `0.0.0`, and the build prints a warning. Set `VINTNER_VERSION` there. It replaces the whole version, and is also how a release gets a plain number.
+- **Order:** the commit time decides, so build the packages you publish from `main`. When the changelog moves to `0.1.0`, that sorts above every `0.0.0+git…`.
+- `.changes` and `.buildinfo` keep the changelog's version in their names.
+
+`ci/package/install-test.sh` checks the version, and an `apt-get upgrade` from `0.0.0` (F).
+
 ## vintner-core (amd64)
 
 | Path | What |
