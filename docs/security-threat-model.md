@@ -150,7 +150,7 @@ This document lists what vintner-boot protects, from whom, and where v1 delibera
 - **Mitigation:**
   - Without disk encryption, a physical attacker can already boot their own media and read the disk. An unauthenticated recovery shell gives them nothing new.
   - With LUKS, the recovery image unlocks the root only with an explicit passphrase (architecture §8, "Encryption").
-- **Residual risk:** The reasoning above holds only while nothing unlocks the disk automatically. TPM auto-unlock is a v1 non-goal. Adding it later makes the recovery shell a bypass and forces this decision to be revisited.
+- **Residual risk:** The reasoning above holds only while nothing unlocks the disk automatically. TPM auto-unlock is a v1 non-goal. Adding it later makes the recovery shell a bypass and forces this decision to be revisited. `ci/tpm-unlock` shows, with an emulated TPM, what a policy would have to bind: signed PCR 11 values that do not cover recovery, PCR 12 against Safe Mode and an edited `.conf`, and PCR 7 with Secure Boot against a forged PCR 11. A shell in the ordinary initramfs would still be inside the policy.
 - **Decision (D1):** the recovery console needs no authentication in v1, documented with the condition above. A password would have to come from somewhere the recovery image can trust without the root filesystem, and v1 has no such place.
 
 ### T10: interrupted writes leave no bootable path

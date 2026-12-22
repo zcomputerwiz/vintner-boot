@@ -137,6 +137,7 @@ Then run a suite as its CI job does. Most build the recovery image first:
 |---|---|
 | `selection-policy` | `ci/selection-policy/run.sh` |
 | `multi-profile` | `ci/multi-profile/run.sh` |
+| `tpm-unlock` | `ci/tpm-unlock/run.sh` |
 | `profiles-uefi` | `recovery/build.sh && ci/profiles/run.sh` |
 | `profiles-interrupt-uefi` | `recovery/build.sh && ci/profiles-interrupt/run.sh` |
 | `bios-trial` | `ci/bios-trial/run.sh` |

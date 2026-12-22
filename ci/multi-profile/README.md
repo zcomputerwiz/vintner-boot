@@ -38,4 +38,4 @@ With an emulated TPM 2.0 (`swtpm`, 2026-12-21; the values are in `pcrs.txt`):
 | P15 | a variant boot changes PCR 12, to the same value in both generations | PASS |
 | P16 | PCR 11 is what the UKI's own sections give: the shared ones plus the booted profile's `.cmdline` and `.profile` | PASS |
 
-Not covered here: sealing to and unlocking with a TPM policy, and FAT durability of the `.conf` rename.
+Not covered here: FAT durability of the `.conf` rename. Unlocking a disk with a TPM policy is [`ci/tpm-unlock`](../tpm-unlock/README.md).

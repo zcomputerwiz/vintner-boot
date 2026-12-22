@@ -20,6 +20,9 @@ jobs:
           - name: multi-profile
             run: ci/multi-profile/run.sh
             out: ci/out/multi-profile
+          - name: tpm-unlock
+            run: ci/tpm-unlock/run.sh
+            out: ci/out/tpm-unlock
           - name: mok-chain
             run: ci/mok-chain/run.sh
             out: ci/out/mok-chain
@@ -156,6 +159,7 @@ jobs:
           name: ${{ matrix.name }}
           path: |
             ${{ matrix.out }}/*.log
+            ${{ matrix.out }}/logs/*.log
             ${{ matrix.out }}/*.tsv
             ${{ matrix.out }}/*.txt
             ${{ matrix.out }}/*.ppm
