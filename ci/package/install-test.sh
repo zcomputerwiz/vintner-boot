@@ -242,13 +242,13 @@ D=$(scenario upgrade)
 new_version=$(dpkg-deb -f "$DEBS/$core_deb" Version)
 check "F-version" "both packages have the version $new_version, with a commit in it" \
 	bash -c "echo '$new_version' | grep -qE '[+]git[0-9]{14}[.][0-9a-f]{8}([.]dirty)?\$' && test \"\$(dpkg-deb -f '$DEBS/$platform_deb' Version)\" = '$new_version'"
+sudo chmod 755 "$D/root" # this script and apt (as the user _apt) read the repository
 in_chroot "$D" mkdir -p /root/repo
 sudo cp "$DEBS/$core_deb" "$DEBS/$platform_deb" "$D/root/repo/"
 for p in core platform; do
 	in_chroot "$D" sh -c "dpkg-deb -R /root/repo/vintner-${p}_*.deb /root/old-$p && sed -i 's/^Version: .*/Version: 0.0.0/' /root/old-$p/DEBIAN/control && dpkg-deb -b /root/old-$p /root/old-$p.deb" >/dev/null
 done
 (cd "$D/root/repo" && dpkg-scanpackages --multiversion . 2>/dev/null) | sudo tee "$D/root/repo/Packages" >/dev/null
-sudo chmod 755 "$D/root" # apt reads the repository as the user _apt
 echo 'deb [trusted=yes] file:/root/repo ./' | sudo tee "$D/etc/apt/sources.list.d/vintner.list" >/dev/null
 {
 	apt_install "$D" /root/old-core.deb /root/old-platform.deb
