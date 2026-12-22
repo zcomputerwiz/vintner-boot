@@ -50,7 +50,7 @@ jobs:
           name: debs
           path: debs
       - name: Install debootstrap
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends debootstrap debian-archive-keyring
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends debootstrap debian-archive-keyring dpkg-dev
       - name: Install the packages into a trixie chroot
         run: ci/package/install-test.sh debs
       - uses: actions/upload-artifact@v4

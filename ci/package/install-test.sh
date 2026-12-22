@@ -10,8 +10,9 @@
 #   - vintner-platform cannot be installed beside a stock loader package;
 #   - vintner-platform is inert (no maintainer scripts, files only under
 #     /usr/lib/vintner/payloads), carries a verifiable payload set, and removing
-#     it removes the payloads.
-# Needs: root (sudo), debootstrap, network access to a Debian mirror.
+#     it removes the payloads;
+#   - apt offers a newer build as an upgrade.
+# Needs: root (sudo), debootstrap, dpkg-dev, network access to a Debian mirror.
 # Usage: ci/package/install-test.sh DIR   (DIR holds vintner-core_*.deb and vintner-platform_*.deb)
 # shellcheck disable=SC2016 # dpkg-query expands ${Status}, not the shell
 set -euo pipefail
@@ -232,6 +233,30 @@ check "E-grub-mkimage" "installing vintner-platform the default way (with recomm
 	sudo chroot "$D" sh -c 'command -v grub-mkimage'
 check "E-no-update-grub" "it brings no update-grub, no zz-update-grub kernel hook and no grub2-common" \
 	sudo chroot "$D" sh -c '! command -v update-grub && ! command -v grub-install && ! ls /etc/kernel/*/zz-update-grub 2>/dev/null | grep -q . && ! dpkg-query -W -f "\${Status}" grub2-common 2>/dev/null | grep -q "ok installed"'
+sudo umount "$D/proc"
+
+# --- F: apt offers a newer build as an upgrade -------------------------------
+# The same packages repacked as 0.0.0, the version every build had before
+# debian/version.sh, are installed; the built ones are in an apt repository.
+D=$(scenario upgrade)
+new_version=$(dpkg-deb -f "$DEBS/$core_deb" Version)
+check "F-version" "both packages have the version $new_version, with a commit in it" \
+	bash -c "echo '$new_version' | grep -qE '[+]git[0-9]{14}[.][0-9a-f]{8}([.]dirty)?\$' && test \"\$(dpkg-deb -f '$DEBS/$platform_deb' Version)\" = '$new_version'"
+in_chroot "$D" mkdir -p /root/repo
+sudo cp "$DEBS/$core_deb" "$DEBS/$platform_deb" "$D/root/repo/"
+for p in core platform; do
+	in_chroot "$D" sh -c "dpkg-deb -R /root/repo/vintner-${p}_*.deb /root/old-$p && sed -i 's/^Version: .*/Version: 0.0.0/' /root/old-$p/DEBIAN/control && dpkg-deb -b /root/old-$p /root/old-$p.deb" >/dev/null
+done
+(cd "$D/root/repo" && dpkg-scanpackages --multiversion . 2>/dev/null) | sudo tee "$D/root/repo/Packages" >/dev/null
+sudo chmod 755 "$D/root" # apt reads the repository as the user _apt
+echo 'deb [trusted=yes] file:/root/repo ./' | sudo tee "$D/etc/apt/sources.list.d/vintner.list" >/dev/null
+{
+	apt_install "$D" /root/old-core.deb /root/old-platform.deb
+	in_chroot "$D" apt-get update
+	in_chroot "$D" apt-get upgrade -y
+} > "$OUT/f-upgrade.log" 2>&1 || true
+check "F-apt-upgrade" "apt-get upgrade replaces version 0.0.0 of both packages" \
+	bash -c "test '$new_version' != 0.0.0 && grep -q 'Unpacking vintner-core .* over (0.0.0)' '$OUT/f-upgrade.log' && grep -q 'Unpacking vintner-platform .* over (0.0.0)' '$OUT/f-upgrade.log' && test \"\$(sudo chroot '$D' dpkg-query -W -f '\${Version} \${Status};' vintner-core vintner-platform)\" = '$new_version install ok installed;$new_version install ok installed;'"
 sudo umount "$D/proc"
 
 echo
