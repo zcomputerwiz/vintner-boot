@@ -73,6 +73,24 @@ func cmdBless(args []string) {
 		sDir = filepath.Join(*bootStorage, "vintner", "state")
 	}
 
+	info, err := os.Stat(*efivarsDir)
+	isUEFI := err == nil && info.IsDir()
+
+	if *recoverySlot != "" {
+		// The recovery image can be older than the vintner that wrote the manifest.
+		tries, err := manifest.LoadTries(sDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "vintner bless: failed to load manifest: %v\n", err)
+			osExit(1)
+			return
+		}
+		if err := blessRecovery(*recoverySlot, tries, *bootStorage, isUEFI); err != nil {
+			fmt.Fprintf(os.Stderr, "vintner bless: %v\n", err)
+			osExit(1)
+		}
+		return
+	}
+
 	m, err := manifest.Load(sDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "vintner bless: failed to load manifest: %v\n", err)
@@ -81,17 +99,6 @@ func cmdBless(args []string) {
 	}
 
 	var bootedGen int
-
-	info, err := os.Stat(*efivarsDir)
-	isUEFI := err == nil && info.IsDir()
-
-	if *recoverySlot != "" {
-		if err := blessRecovery(*recoverySlot, m, *bootStorage, isUEFI); err != nil {
-			fmt.Fprintf(os.Stderr, "vintner bless: %v\n", err)
-			osExit(1)
-		}
-		return
-	}
 
 	if isUEFI {
 		varName := "LoaderBootCountPath"
@@ -362,7 +369,7 @@ var osExit = os.Exit
 // a bounded number of counted boots like any entry; booting it for real means
 // it works, so it gets all its tries back (ADR-0003, firmware/bios/INTERFACE.md).
 // Recovery B has no counter. It touches no generation and no manifest state.
-func blessRecovery(slot string, m *manifest.Manifest, bootStorage string, isUEFI bool) error {
+func blessRecovery(slot string, tries int, bootStorage string, isUEFI bool) error {
 	switch slot {
 	case "b":
 		fmt.Println("recovery B has no boot counter: nothing to re-arm")
@@ -374,10 +381,10 @@ func blessRecovery(slot string, m *manifest.Manifest, bootStorage string, isUEFI
 
 	if isUEFI {
 		efiDir := filepath.Join(bootStorage, "EFI", "Linux")
-		if err := bls.Rearm(efiDir, "vintner-recovery-a", m.Tries); err != nil {
+		if err := bls.Rearm(efiDir, "vintner-recovery-a", tries); err != nil {
 			return fmt.Errorf("re-arm recovery A: %w", err)
 		}
-		fmt.Printf("recovery A re-armed: %d tries\n", m.Tries)
+		fmt.Printf("recovery A re-armed: %d tries\n", tries)
 		return nil
 	}
 
@@ -386,7 +393,7 @@ func blessRecovery(slot string, m *manifest.Manifest, bootStorage string, isUEFI
 	if err != nil {
 		return fmt.Errorf("read grubenv: %w", err)
 	}
-	env.Set("VINTNER_T_RA", strings.Repeat("x", m.Tries))
+	env.Set("VINTNER_T_RA", strings.Repeat("x", tries))
 	// VINTNER_BOOTED=RA is this boot's own mark. Any other value belongs to a
 	// generation that failed just before and must stay, so the failure counts.
 	if v, ok := env.Get("VINTNER_BOOTED"); ok && v == "RA" {
@@ -395,6 +402,6 @@ func blessRecovery(slot string, m *manifest.Manifest, bootStorage string, isUEFI
 	if err := grubenv.Write(envPath, env); err != nil {
 		return fmt.Errorf("write grubenv: %w", err)
 	}
-	fmt.Printf("recovery A re-armed: %d tries\n", m.Tries)
+	fmt.Printf("recovery A re-armed: %d tries\n", tries)
 	return nil
 }

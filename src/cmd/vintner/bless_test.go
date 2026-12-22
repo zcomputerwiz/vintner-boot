@@ -1229,6 +1229,37 @@ func TestBlessRecoveryRearmsAUEFI(t *testing.T) {
 	}
 }
 
+// A recovery image stays as installed while vintner is upgraded: a manifest with a
+// field it does not know must not cost recovery A its tries.
+func TestBlessRecoveryRearmsWithANewerManifest(t *testing.T) {
+	m := loadExampleManifest(t)
+	bootStorage, efivarsDir := setupTestEnv(t, true, &m)
+	stateDir := filepath.Join(bootStorage, "vintner", "state")
+	for _, c := range []string{"manifest-a", "manifest-b"} {
+		data, err := os.ReadFile(filepath.Join(stateDir, c))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		line, _, _ := strings.Cut(string(data), "\n")
+		line = strings.Replace(line, "{", `{"from_the_future":1,`, 1)
+		if err := os.WriteFile(filepath.Join(stateDir, c), []byte(fmt.Sprintf("%s\n%x\n", line, sha256.Sum256([]byte(line)))), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := manifest.Load(stateDir); err == nil {
+		t.Fatal("Load accepts the unknown field: this test proves nothing")
+	}
+	efiDir := filepath.Join(bootStorage, "EFI", "Linux")
+	os.WriteFile(filepath.Join(efiDir, "vintner-recovery-a+1-2.efi"), []byte("uki"), 0644)
+	blessOutput(t, []string{"--boot-storage", bootStorage, "--efivars", efivarsDir, "--recovery", "a"})
+	if _, err := os.Stat(filepath.Join(efiDir, "vintner-recovery-a+3-0.efi")); err != nil {
+		t.Errorf("recovery A was not re-armed: %v", err)
+	}
+}
+
 func TestBlessRecoveryRearmsABIOS(t *testing.T) {
 	m := loadExampleManifest(t)
 	for _, tc := range []struct{ booted, wantBooted string }{

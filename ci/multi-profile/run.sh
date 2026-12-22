@@ -52,6 +52,10 @@ echo "VINTNER-TEST-BOOTED id=$(arg test_id)" > /dev/ttyS0
 for v in /sys/firmware/efi/efivars/LoaderBootCountPath-* /sys/firmware/efi/efivars/LoaderEntrySelected-* /sys/firmware/efi/efivars/StubProfile-*; do
 	[ -e "$v" ] && echo "EFIVAR $(/bin/busybox basename "$v" | /bin/busybox sed 's/-.*//')=$(/bin/busybox tail -c +5 "$v" | /bin/busybox tr -d '\000')" > /dev/ttyS0
 done
+for n in 4 11 12; do
+	f=/sys/class/tpm/tpm0/pcr-sha256/$n
+	[ -e "$f" ] && echo "PCR$n=$(/bin/busybox cat "$f")" > /dev/ttyS0
+done
 if [ "$(arg test_action)" = reboot ]; then /bin/busybox reboot -f; fi
 /bin/busybox poweroff -f
 INIT
@@ -132,10 +136,15 @@ ACCEL=tcg
 BOOT_TIMEOUT=300
 QEMU_SB=()
 boot() { # one boot; prints the test id that booted, or NONE. With QMP=1, QMP commands come from stdin.
-	local log=$OUT/$SCEN-boot$1.log in=/dev/null qmp=()
+	local log=$OUT/$SCEN-boot$1.log in=/dev/null qmp=() tpm=()
+	if [ "${TPM:-}" = 1 ]; then # an emulated TPM 2.0 with fresh state; it ends with QEMU's connection
+		rm -rf "$TPMDIR/state" "$TPMDIR/sock" && mkdir -p "$TPMDIR/state"
+		swtpm socket --tpm2 --tpmstate "dir=$TPMDIR/state" --ctrl "type=unixio,path=$TPMDIR/sock" --terminate --daemon >/dev/null
+		tpm=(-chardev "socket,id=tpmc,path=$TPMDIR/sock" -tpmdev "emulator,id=tpm0,chardev=tpmc" -device "tpm-crb,tpmdev=tpm0")
+	fi
 	[ "${QMP:-}" = 1 ] && in=/dev/stdin qmp=(-qmp stdio)
 	timeout "$BOOT_TIMEOUT" qemu-system-x86_64 -machine "q35,accel=$ACCEL,smm=on" -m 512 -nodefaults -display none \
-		-monitor none -serial "file:$log" -no-reboot "${QEMU_SB[@]}" "${qmp[@]}" \
+		-monitor none -serial "file:$log" -no-reboot "${QEMU_SB[@]}" "${qmp[@]}" "${tpm[@]}" \
 		-drive "if=pflash,format=raw,unit=0,file=$CODE,readonly=on" \
 		-drive "if=pflash,format=raw,unit=1,file=$OUT/vars.fd" \
 		-drive "file=$IMG,format=raw,if=virtio" <"$in" >/dev/null 2>&1 || true
@@ -182,6 +191,64 @@ SCEN=P7-menu-order
 QMP=1 boot 1 < <(echo '{"execute":"qmp_capabilities"}'; sleep 10; printf '{"execute":"input-send-event","arguments":{"events":[{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"ret"}}}]}}\n'; sleep 120) > /dev/null
 order=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$OUT/$SCEN-boot1.log" | tr -d '\r' | { grep -aoE 'Test OS [0-9](: Safe Mode)?|^ *r[ab]$' || true; } | awk '!seen[$0]++' | paste -sd ',')
 printf '%s\t%s\t%s\tOBSERVED\n' "$SCEN" "$order" "$(listing)" | tee -a "$SUMMARY"
+
+# --- TPM: what a policy bound to PCR 11 or 12 sees ----------------------------
+# The stub measures the sections of the profile it runs into PCR 11, and a profile
+# other than 0 into PCR 12. swtpm wants a short socket path, so its files are not in $OUT.
+TPMDIR=$(mktemp -d)
+trap 'rm -rf "$TPMDIR"' EXIT
+pcr() { tr -d '\r' < "$OUT/$1-boot1.log" | sed -n "s/^PCR$2=//p" | head -n 1; }
+expect11() { # uki profile: PCR 11 computed from the file: name and content of each section the profile uses
+	python3 - "$OUT/uki-$1.efi" "$2" <<'EOF'
+import hashlib, sys
+import pefile
+pe, want = pefile.PE(sys.argv[1]), int(sys.argv[2])
+order = [".linux", ".osrel", ".cmdline", ".initrd", ".ucode", ".splash", ".dtb", ".uname", ".sbat", ".pcrpkey", ".profile"]
+base, prof, n = {}, {}, -1
+for s in pe.sections:
+    name = s.Name.rstrip(b"\0").decode()
+    if name == ".profile":
+        n += 1
+    if name in order:
+        data = s.get_data()[:s.Misc_VirtualSize]
+        if n <= 0:
+            base[name] = data
+        if n == want and n > 0:
+            prof[name] = data
+use, pcr = {**base, **prof}, bytes(32)
+for name in order:
+    if name in use:
+        for d in (name.encode() + b"\0", use[name]):
+            pcr = hashlib.sha256(pcr + hashlib.sha256(d).digest()).digest()
+print(pcr.hex().upper())
+EOF
+}
+tpmcheck() { # scenario evidence ok
+	local result=PASS
+	[ "$3" = yes ] || { result=FAIL; fail=1; }
+	printf '%s\t%s\t%s\t%s\n' "$1" "$2" "-" "$result" | tee -a "$SUMMARY"
+}
+ZERO=$(printf '0%.0s' {1..64})
+TPM=1
+S1; var 2
+scenario P10-tpm-ordinary-boot "os-2"
+new_disk; gen 1 vintner-os-1+3.conf 1; var 1; recovery; new_vars
+scenario P11-tpm-ordinary-boot-other-generation "os-1"
+S1 LoaderEntryOneShot 'vintner_variant-os-2-safe*'; var 2
+scenario P12-tpm-variant-boot "os-2-safe"
+S1 LoaderEntryOneShot 'vintner_variant-os-1-safe*'; var 1
+scenario P13-tpm-variant-boot-other-generation "os-1-safe"
+TPM=
+O2=P10-tpm-ordinary-boot O1=P11-tpm-ordinary-boot-other-generation V2=P12-tpm-variant-boot V1=P13-tpm-variant-boot-other-generation
+for x in $O2 $O1 $V2 $V1; do echo "$x: PCR4=$(pcr "$x" 4) PCR11=$(pcr "$x" 11) PCR12=$(pcr "$x" 12)"; done | tee "$OUT/pcrs.txt"
+echo "PCR 11 computed from uki-2: ordinary $(expect11 2 0), variant $(expect11 2 1)" | tee -a "$OUT/pcrs.txt"
+ok=no; [ "$(pcr $O2 12)$(pcr $O1 12)" != "$ZERO$ZERO" ] || ok=yes
+tpmcheck P14-ordinary-boot-leaves-pcr12-zero "$(pcr $O2 12)" "$ok"
+ok=no; v=$(pcr $V2 12)
+if [ -n "$v" ] && [ "$v" != "$ZERO" ] && [ "$v" = "$(pcr $V1 12)" ]; then ok=yes; fi
+tpmcheck P15-variant-changes-pcr12-alike-in-every-generation "$v" "$ok"
+ok=no; [ "$(pcr $O2 11) $(pcr $V2 11)" != "$(expect11 2 0) $(expect11 2 1)" ] || ok=yes
+tpmcheck P16-pcr11-follows-from-the-profile-sections "$(pcr $O2 11)" "$ok"
 
 # --- Secure Boot: the whole multi-profile UKI is signed once -----------------
 SB=$OUT/sb

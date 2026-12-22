@@ -29,4 +29,13 @@ Debian packages: `systemd-boot-efi 257.13-1~deb13u1`, `systemd-ukify 257.13-1~de
 | P8 Secure Boot, signed multi-profile UKI | systemd-boot and the UKI signed once; the ordinary entry boots | PASS |
 | P9 Secure Boot, variant profile | `options @1` selects profile 1 on a signed UKI; no entry name changes | PASS |
 
-Not covered here (static review only, see the design note): PCR 11 and 12 measurements of profiles (a nonzero profile is measured into PCR 12), the TPM unlock policy, and FAT durability of the `.conf` rename.
+With an emulated TPM 2.0 (`swtpm`, 2026-12-21; the values are in `pcrs.txt`):
+
+| Scenario | What it shows | Result |
+|---|---|---|
+| P10 to P13 | ordinary and variant boots of generations 1 and 2 with a TPM | PASS |
+| P14 | an ordinary boot leaves PCR 12 at zero | PASS |
+| P15 | a variant boot changes PCR 12, to the same value in both generations | PASS |
+| P16 | PCR 11 is what the UKI's own sections give: the shared ones plus the booted profile's `.cmdline` and `.profile` | PASS |
+
+Not covered here: sealing to and unlocking with a TPM policy, and FAT durability of the `.conf` rename.

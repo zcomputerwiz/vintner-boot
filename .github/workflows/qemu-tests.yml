@@ -111,7 +111,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 qemu-utils ovmf mtools fdisk e2fsprogs kmod cpio xz-utils \
             python3-pefile python3-virt-firmware sbsigntool cloud-image-utils binutils systemd-boot-efi systemd-ukify \
-            debootstrap debian-archive-keyring dosfstools cryptsetup lvm2 mdadm
+            debootstrap debian-archive-keyring dosfstools cryptsetup lvm2 mdadm swtpm
 
       - name: Set up Go
         if: matrix.name == 'uefi-bless' || matrix.name == 'bios-bless' || matrix.name == 'lifecycle-uefi' || matrix.name == 'lifecycle-bios' || matrix.name == 'fallback-uefi' || matrix.name == 'fallback-bios' || matrix.name == 'publish-uefi' || matrix.name == 'publish-bios' || matrix.name == 'candidate-uefi' || matrix.name == 'candidate-bios' || matrix.name == 'interrupt-uefi' || matrix.name == 'interrupt-bios' || matrix.name == 'profiles-uefi' || matrix.name == 'profiles-interrupt-uefi' || matrix.name == 'graphics-uefi' || matrix.name == 'graphics-bios' || matrix.name == 'secure-boot-uefi' || matrix.name == 'secure-boot-b'
