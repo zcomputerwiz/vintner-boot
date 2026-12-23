@@ -18,6 +18,7 @@ The installer runs inside a Debian 13 guest that OVMF started, so it writes real
 | 2 | `BootOrder` starts with the vintner entry |
 | 3 | the converted system's stock loader packages are purged |
 | 4 | every file that is not vintner's has the same hash as before (`own`: except `\EFI\debian`, which is gone) |
+| 4a | `secure-boot` only: `vintner status` says the machine key is `pending`; in rows 5 and 7 it says `enrolled` |
 | 4b | `secure-boot` only: after MokManager, the machine certificate is in shim's list |
 | 5 | the next start boots generation 1, and it is blessed `GOOD`; `secure-boot`: with Secure Boot on and no health report about it |
 | 6 | Windows' boot entry starts Windows' loader |

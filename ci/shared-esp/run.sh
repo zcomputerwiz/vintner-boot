@@ -236,6 +236,7 @@ if grep -q shared_esp=install /proc/cmdline; then
 	fi
 	"${install[@]}"
 	echo "INSTALL-RC: $?"
+	echo "KEY: $(/usr/sbin/vintner status --json --boot-storage /mnt/bs | tr -d ' \n' | grep -o '"machine_key":[^,]*')"
 	umount /mnt/bs
 	echo "STOCK-AFTER: $(stock)"
 else
@@ -381,7 +382,7 @@ ran_other() {
 }
 ran_vintner() {
 	[[ "$(get "$1" ENTRY)" == vintner-os-1*.conf ]] && grep -q '"state":"GOOD"' "$OUT/$S-$1.log.txt" || return 1
-	[ "$S" != secure-boot ] || { [ "$(get "$1" SB)" = 1 ] && ! grep -aqi "secure_boot=off\|secure boot tier\|MOK list" "$OUT/$S-$1.log.txt"; }
+	[ "$S" != secure-boot ] || { [ "$(get "$1" SB)" = 1 ] && grep -q '"machine_key":"enrolled"' "$OUT/$S-$1.log.txt" && ! grep -aqi "secure_boot=off\|secure boot tier\|MOK list" "$OUT/$S-$1.log.txt"; }
 }
 vintner_evidence() { echo "$(get "$1" ENTRY), Secure Boot $(get "$1" SB)"; }
 
@@ -459,6 +460,7 @@ for S in "${SCENARIOS[@]}"; do
 		cmp -s "$OUT/$S-want.txt" "$OUT/$S-after.txt"
 	if [ "$S" = secure-boot ]; then
 		rc=0
+		check "$S-4a-key-pending" "vintner status after the install: $(get install KEY)" [ "$(get install KEY)" = '"machine_key":"pending"' ]
 		confirm_key || rc=$?
 		check "$S-4b-key-confirmed" "MokManager steps: exit $rc; the machine certificate is in shim's list" key_enrolled
 	fi

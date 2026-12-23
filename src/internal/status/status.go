@@ -46,6 +46,10 @@ type Report struct {
 	BootedFirmware string  `json:"booted_firmware"` // what this boot came through: uefi or bios
 	SecureBootTier string  `json:"secure_boot_tier"`
 	SecureBoot     *bool   `json:"secure_boot"` // enabled now; null where there is no such variable (BIOS)
+	// MachineKey says whether the firmware (tier A) or shim (tier B) trusts the
+	// machine key: state.KeyEnrolled, KeyPending, KeyMissing or KeyUnknown. Null in
+	// a tier without one.
+	MachineKey *string `json:"machine_key"`
 	Modules        Modules `json:"modules"`
 	Tries          int     `json:"tries"`
 
@@ -178,6 +182,9 @@ func Build(in Inputs) *Report {
 		r.BootedFirmware = "uefi"
 		sb := efivar.SecureBootEnabled(efivars)
 		r.SecureBoot = &sb
+	}
+	if key, _ := state.MachineKey(m.SecureBootTier, in.EfivarsDir, in.SecureBootDir, in.IsUEFI); key != "" {
+		r.MachineKey = &key // why it is unknown is in the health report
 	}
 	r.Modules = modules(r.SecureBoot, in.SigEnforcePath, m, in.DKMSDropIn)
 
