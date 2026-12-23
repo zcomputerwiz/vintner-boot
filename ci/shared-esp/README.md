@@ -25,6 +25,13 @@ The installer runs inside a Debian 13 guest that OVMF started, so it writes real
 | 7 | the start after that boots vintner again |
 | 8 | `other`: the other Debian's boot entry starts its loader; `secure-boot`: that Debian boots from its own root with Secure Boot on |
 | 9 | as row 4, after all the starts |
+| 10 | Not `other`, as the rows to 16 ([`docs/loader-update.md`](../../docs/loader-update.md)): at shutdown, with the installed package, the boot loader is up to date |
+| 11 | With a newer package, the shutdown prepares the trial of its boot loader |
+| 12 | The machine is reset while the new loader replaces the old one |
+| 13 | The next boot finishes the update |
+| 14 | The boot after it starts the new loader through vintner's own entry, and nothing of the trial is left |
+| 15 | A package whose loader never returns: its trial hangs |
+| 16 | The next power-on starts the loader that works; the bad one is removed and not tried again |
 
 **Stand-ins.** In `own` and `other`, Windows and the other Debian are kernels whose command line names the system; they have no root, so they print that line and reset. What the row proves is which file the firmware starts and that nothing changed it. In `secure-boot` the other Debian is real, and Windows is a stand-in signed with a test key that is in `db`, unless there is an ISO.
 

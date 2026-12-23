@@ -4,6 +4,7 @@ integration/initramfs-hooks/zz-vintner etc/initramfs/post-update.d/
 integration/initramfs-hooks/plymouth-vintner usr/share/initramfs-tools/hooks/
 integration/kernel-install/install.conf etc/kernel/
 integration/systemd-units/vintner-bless.service usr/lib/systemd/system/
+integration/systemd-units/vintner-loader-update.service usr/lib/systemd/system/
 graphics/plymouth-theme/vintner-bgrt.plymouth usr/share/plymouth/themes/vintner-bgrt/
 graphics/plymouth-theme/*.png usr/share/plymouth/themes/vintner-bgrt/
 integration/dkms/vintner-publish.conf etc/dkms/framework.conf.d/

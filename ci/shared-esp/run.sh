@@ -243,7 +243,9 @@ else
 	f=/sys/firmware/efi/efivars/LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 	[ -r "$f" ] && echo "ENTRY: $(cat "$f" | tail -c +5 | tr -d '\0')"
 	echo "SB: $(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c | tr -d ' ')"
-	systemctl start vintner-bless.service
+	systemctl start vintner-bless.service vintner-loader-update.service
+	echo "LOADER: $(cat /sys/firmware/efi/efivars/LoaderInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f | tail -c +5 | tr -d '\0')"
+	echo "CURRENT: $(efibootmgr | sed -n 's/^BootCurrent: //p')"
 	echo "STATUS: $(/usr/sbin/vintner status --json | tr -d ' \n')"
 fi
 if [ -s /root/next ]; then
@@ -319,6 +321,8 @@ EOF
 	mv "$WIN/part.wim" "$WIN/boot.wim"
 fi
 
+(cd src && CGO_ENABLED=0 go build -tags vintner_testpoints -o "$OUT/vintner-testpoints" ./cmd/vintner)
+
 CODE_FD=/usr/share/OVMF/OVMF_CODE_4M.fd
 VARS_TEMPLATE=/usr/share/OVMF/OVMF_VARS_4M.fd
 ACCEL=tcg
@@ -336,7 +340,7 @@ boot() { # name [qemu options]: one start of the machine, until it powers off or
 	local log=$OUT/$S-$1.log
 	shift
 	machine
-	timeout 600 "${QEMU[@]}" -serial "file:$log" "$@" || true
+	timeout "${BOOT_TIMEOUT:-600}" "${QEMU[@]}" -serial "file:$log" "$@" || true
 	tr -d '\r' < "$log" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' > "$log.txt"
 }
 # Secure Boot on, as on a PC as sold: Microsoft's certificates in db (and the one of the
@@ -360,6 +364,71 @@ cert = open(sys.argv[3], "rb").read().hex()
 sys.exit(not any(v["name"] == "MokList" and v["guid"] == sys.argv[2] and cert in v["data"] for v in json.load(open(sys.argv[1]))["variables"]))
 EOF
 }
+# What a newer vintner-platform package brings: the payloads with another systemd-boot.
+# same: the installed one; new: it calls itself "update-two--" (LoaderInfo); hang: it never returns.
+packages() { # same|new|hang
+	unmount_all
+	LOOP=$(sudo losetup -P -f --show "$DISK")
+	sudo mount "${LOOP}p1" "$MNT"
+	sudo rm -rf "$MNT/usr/lib/vintner/payloads"
+	sudo mkdir -p "$MNT/usr/lib/vintner"
+	sudo cp -r "$MNT/root/vp/usr/lib/vintner/payloads" "$MNT/usr/lib/vintner/"
+	sudo python3 - "$MNT/usr/lib/vintner/payloads" "$1" <<'EOF'
+import hashlib, re, struct, sys
+root, kind = sys.argv[1:]
+name = "uefi/systemd-bootx64.efi"
+data = bytearray(open(f"{root}/{name}", "rb").read())
+old, new = "systemd-boot ".encode("utf-16-le"), "update-two-- ".encode("utf-16-le")
+if kind != "same":
+    assert old in data
+    data = data.replace(old, new)
+if kind == "hang":  # the entry point becomes an endless loop
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    entry = struct.unpack_from("<I", data, pe + 24 + 16)[0]
+    table = pe + 24 + struct.unpack_from("<H", data, pe + 20)[0]
+    for i in range(struct.unpack_from("<H", data, pe + 6)[0]):
+        size, va, raw_size, raw = struct.unpack_from("<IIII", data, table + 40 * i + 8)
+        if va <= entry < va + size:
+            data[raw + entry - va:raw + entry - va + 2] = b"\xeb\xfe"
+            break
+    else:
+        sys.exit("no section holds the entry point")
+open(f"{root}/{name}", "wb").write(data)
+manifest = open(f"{root}/MANIFEST").read()
+manifest, n = re.subn(rf"(?m)^[0-9a-f]{{64}}(  (?:\./)?{re.escape(name)})$", hashlib.sha256(data).hexdigest() + r"\1", manifest)
+assert n == 1
+open(f"{root}/MANIFEST", "w").write(manifest)
+EOF
+	unmount_all
+}
+# The guest's vintner resets the machine at a step of the update (ci/publish-interrupt), or no more.
+cut_power_at() { # step, or nothing
+	local d=etc/systemd/system/vintner-loader-update.service.d
+	LOOP=$(sudo losetup -P -f --show "$DISK")
+	sudo mount "${LOOP}p1" "$MNT"
+	sudo rm -rf "${MNT:?}/$d"
+	if [ -n "${1:-}" ]; then
+		sudo cp "$OUT/vintner-testpoints" "$MNT/usr/local/sbin/vintner-testpoints"
+		sudo mkdir -p "$MNT/$d"
+		printf '[Service]\nEnvironment=VINTNER_TEST_INTERRUPT=%s\nExecStart=\nExecStart=/usr/local/sbin/vintner-testpoints loader-update confirm\n' "$1" |
+			sudo tee "$MNT/$d/test.conf" >/dev/null
+	fi
+	unmount_all
+}
+says() { grep -aq "vintner loader-update: .*$2" "$OUT/$S-$1.log.txt"; }
+own_entry() { # name: started by vintner's own boot entry, and there is no other of vintner's
+	grep -q "^NVRAM: Boot$(get "$1" CURRENT)\*\? Vintner Boot	" "$OUT/$S-$1.log.txt" && ! grep -q '^NVRAM: Boot.*(update)' "$OUT/$S-$1.log.txt"
+}
+update_finished() { ran_vintner update3 && says update3 "works and is in place"; }
+new_loader_stays() { ran_vintner update4 && own_entry update4 && [[ "$(get update4 LOADER)" == update-two--* ]] && says update4 "the next boot tries it once"; }
+trial_hangs() { # the firmware started the trial's entry, and no kernel followed
+	grep -aq 'BdsDxe: starting .*(update)' "$OUT/$S-update5.log.txt" && ! grep -aq "Linux version" "$OUT/$S-update5.log.txt"
+}
+bad_loader_given_up() {
+	ran_vintner update6 && own_entry update6 && no_trial_left && [[ "$(get update6 LOADER)" == update-two--* ]] &&
+		says update6 "did not start this machine" && says update6 "not tried again"
+}
+no_trial_left() { ! mdir -b -i "$DISK@@$ESP_OFF" ::/EFI/vintner/next >/dev/null 2>&1; }
 # The files of the ESP that are not vintner's, with their hashes.
 others() {
 	local d=$OUT/esp-read
@@ -430,6 +499,7 @@ for S in "${SCENARIOS[@]}"; do
 		echo | sudo tee "$MNT/root/install-args" >/dev/null
 	fi
 	unmount_all
+	packages same
 
 	# The installer runs in a system that UEFI started: QEMU hands its kernel to OVMF.
 	KERNEL=$OUT/vmlinuz
@@ -489,6 +559,27 @@ for S in "${SCENARIOS[@]}"; do
 	elif [ "$S" = other ]; then
 		boot debian
 		check "$S-8-other-debian-still-boots" "through its own boot entry" ran_other debian debian
+	fi
+	if [ "$S" != other ]; then # docs/loader-update.md
+		check "$S-10-loader-up-to-date" "at shutdown, with the installed package: nothing to do" says back "the boot loader is up to date"
+		packages new
+		boot update1
+		check "$S-11-update-prepared" "at shutdown, with a newer package; this boot: $(get update1 LOADER)" says update1 "the next boot tries it once"
+		cut_power_at loader-copy
+		boot update2
+		check "$S-12-power-cut" "the trial boot is reset while it replaces the old loader" grep -aq "vintner-testpoint: loader-copy" "$OUT/$S-update2.log.txt"
+		cut_power_at
+		boot update3
+		check "$S-13-update-finished" "next power-on: $(get update3 LOADER)" update_finished
+		packages hang
+		boot update4
+		check "$S-14-new-loader-stays" "$(get update4 LOADER), through Boot$(get update4 CURRENT)" \
+			new_loader_stays
+		BOOT_TIMEOUT=30 boot update5
+		check "$S-15-bad-loader-hangs" "the trial of a loader that never returns" trial_hangs
+		boot update6
+		check "$S-16-old-loader-after-it" "next power-on: $(get update6 LOADER), through Boot$(get update6 CURRENT)" \
+			bad_loader_given_up
 	fi
 	others > "$OUT/$S-end.txt"
 	check "$S-9-other-files-unchanged-at-the-end" "after all starts" cmp -s "$OUT/$S-want.txt" "$OUT/$S-end.txt"
