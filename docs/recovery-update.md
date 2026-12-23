@@ -47,7 +47,6 @@ Upgrading `vintner-core` leaves the service running, and starts it when it is ne
 
 ## Not covered
 
-- The BIOS boot path itself (GRUB's core image, boot sector and `grub.cfg`), as in [`loader-update.md`](loader-update.md).
 - A newer `systemd-stub` in an otherwise unchanged recovery image, when only the build machine's copy is newer: the version covers the stub that `recovery/build.sh` downloads.
 - Changes to the product's title or options after the install.
 

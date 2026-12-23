@@ -5,7 +5,6 @@ package install
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zcomputerwiz/vintner-boot/src/internal/biosloader"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/gpt"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/payload"
 )
@@ -28,16 +28,10 @@ type Disk interface {
 // copy of the device, so that a read-back comes from the device.
 type cacheDropper interface{ DropCache() error }
 
-// EarlyConfig returns the configuration built into core.img: it finds boot
-// storage by its FAT volume serial and sets the prefix to its /grub directory.
-func EarlyConfig(fatUUID string) string {
-	return "search --no-floppy --fs-uuid --set=root " + fatUUID + "\nset prefix=($root)/grub\n"
-}
-
 // BuildCore runs grub-mkimage on the payload's i386-pc directory and returns
-// core.img. The modules are the ones in the payload's core-modules.txt, which
+// core.img for a half of the BIOS Boot Partition (biosloader). The modules are the ones in the payload's core-modules.txt, which
 // ci/lint/grub-modules.sh keeps in step with grub.cfg.
-func BuildCore(ctx context.Context, r Runner, p *payload.Payload, fatUUID string) ([]byte, error) {
+func BuildCore(ctx context.Context, r Runner, p *payload.Payload, fatUUID, slot string) ([]byte, error) {
 	mods, err := os.ReadFile(p.Path(payload.CoreModules))
 	if err != nil {
 		return nil, err
@@ -52,7 +46,7 @@ func BuildCore(ctx context.Context, r Runner, p *payload.Payload, fatUUID string
 	}
 	defer os.RemoveAll(tmp)
 	early := filepath.Join(tmp, "early.cfg")
-	if err := os.WriteFile(early, []byte(EarlyConfig(fatUUID)), 0o600); err != nil {
+	if err := os.WriteFile(early, []byte(biosloader.EarlyConfig(fatUUID, slot)), 0o600); err != nil {
 		return nil, err
 	}
 	out := filepath.Join(tmp, "core.img")
@@ -88,19 +82,14 @@ func EmbedGRUB(d Disk, bp gpt.Partition, bootImg, core []byte) (*Embedded, error
 	if len(bootImg) != ss {
 		return nil, fmt.Errorf("boot.img is %d bytes, not %d", len(bootImg), ss)
 	}
-	c := append([]byte(nil), core...)
-	c = append(c, make([]byte, (ss-len(c)%ss)%ss)...)
+	lba := bp.FirstLBA
+	c, err := biosloader.PatchCore(core, lba)
+	if err != nil {
+		return nil, err
+	}
 	if int64(len(c)) > bp.Size(ss) {
 		return nil, fmt.Errorf("core.img is %d bytes and the BIOS Boot Partition %d", len(c), bp.Size(ss))
 	}
-	if n := len(c)/ss - 1; n > 0xFFFF {
-		return nil, fmt.Errorf("core.img is %d sectors; the boot blocklist holds at most 65536", len(c)/ss)
-	}
-	lba := bp.FirstLBA
-	// The first sector of core.img (diskboot.img) ends with the blocklist of the
-	// rest of the image: its first sector and how many follow.
-	binary.LittleEndian.PutUint64(c[0x1f4:], lba+1)
-	binary.LittleEndian.PutUint16(c[0x1fc:], uint16(len(c)/ss-1))
 
 	mbr := make([]byte, ss)
 	if _, err := d.ReadAt(mbr, 0); err != nil {
@@ -109,10 +98,7 @@ func EmbedGRUB(d Disk, bp gpt.Partition, bootImg, core []byte) (*Embedded, error
 	if mbr[510] != 0x55 || mbr[511] != 0xAA {
 		return nil, errors.New("the boot sector has no 0x55AA signature (no protective MBR): refusing to write boot code the BIOS would not run")
 	}
-	copy(mbr[0:3], bootImg[0:3])
-	copy(mbr[0x5a:0x1b8], bootImg[0x5a:0x1b8])
-	binary.LittleEndian.PutUint64(mbr[0x5c:], lba)
-	mbr[0x66], mbr[0x67] = 0x90, 0x90
+	biosloader.PatchBootSector(mbr, bootImg, lba)
 
 	// Core first, then the boot sector, each flushed to the device. The core image
 	// is written over whatever the BIOS Boot Partition held, which a stock GRUB

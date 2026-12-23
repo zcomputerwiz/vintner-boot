@@ -8,24 +8,28 @@ This is the contract between the static [`grub.cfg`](grub.cfg), the publisher an
 - GRUB comes from Debian trixie's `grub-pc-bin`. `boot.img` goes into the MBR code area. `core.img` goes into the BIOS Boot Partition.
 - `core.img` contains every module `grub.cfg` uses, so GRUB loads no module from disk:
 
-  `biosdisk part_gpt fat search search_fs_uuid normal configfile linux echo test true regexp eval loadenv keystatus serial terminal halt reboot all_video`
+  `biosdisk part_gpt fat search search_fs_uuid normal configfile linux echo test true regexp eval loadenv keystatus serial terminal halt reboot all_video chain`
 
   The list lives in [`core-modules.txt`](core-modules.txt), which every image builder reads; `ci/lint/grub-modules.sh` fails if `grub.cfg` uses a module outside it.
 
 - `grub.cfg` keeps the screen empty until the kernel's boot splash (WO-0010 1.4, R10; checked by `ci/bios-trial/noserial.py`, rows S1 and S2). It clears the screen first, which removes `Welcome to GRUB!` and, on a machine without a serial port, the error of the failed `serial` command. With a serial port, keys come from both terminals but output goes to the serial console only, so the `vintner: trying <dir>` lines are there and not on the screen; without one they are not printed. The menu and the `cannot boot` and `no bootable image` lines put the screen back as an output.
+
+- The partition has two halves for two loaders ([`docs/loader-update.md`](../../docs/loader-update.md#bios)). The first starts at the partition's first sector and is what the installer writes. The second starts at the middle, rounded down to a multiple of 8 sectors. A `core.img` is at the start of its half; the last sector of a half is a boot sector (`boot.img`) that starts it, written by an update.
 
 - The early configuration embedded in `core.img` is the only per-machine part:
 
   ```
   search --no-floppy --fs-uuid --set=root <boot storage FAT UUID>
   set prefix=($root)/grub
+  set vintner_loader=a
   ```
 
 ## Boot storage layout
 
 | Path | Written by | Content |
 |---|---|---|
-| `/grub/grub.cfg` | installer | [`grub.cfg`](grub.cfg), byte for byte. Never regenerated |
+| `/grub/grub.cfg` | installer, `vintner loader-update` | [`grub.cfg`](grub.cfg), byte for byte. Never regenerated |
+| `/grub/grub-b.cfg` | `vintner loader-update` | The `grub.cfg` of the loader in half b, whose early configuration sets `vintner_loader=b` and ends with `normal ($root)/grub/grub-b.cfg`. When half b is in use, `/grub/grub.cfg` is the one an update may replace |
 | `/grub/grubenv` | installer, then GRUB, the publisher and the bless service | GRUB environment block, 1024 bytes |
 | `/vintner/bios/os-<gen>/{vmlinuz,initrd.img,slot.cfg}` | publisher | One ordinary image |
 | `/vintner/bios/recovery-a/{vmlinuz,initrd.img,slot.cfg}` | recovery updater | Recovery A |
@@ -59,6 +63,7 @@ IDs are lower case letters, digits and `_` (they are part of GRUB variable names
 | `VINTNER_BOOTED` | GRUB, bless service | The image GRUB chose on this boot: `<gen>`, or `RA` for recovery A |
 | `VINTNER_NEXT` | `vintner next-boot`, GRUB | A request for the next boot only (WO-0010 4.4): `recovery`, `<gen>`, `<gen>:<id>` (a variant) or `menu:<seconds>`. GRUB removes it |
 | `VINTNER_TIMEOUT` | `vintner menu-timeout`, GRUB | The menu timeout (WO-0010 4.7): a whole number of seconds from 1 to 3600. The menu is shown for that long at every boot, then its first entry boots. Absent (or 0, which the command writes as absent) keeps the menu hidden. GRUB only reads it |
+| `VINTNER_LOADER` | `vintner loader-update`, GRUB | The sector of a boot sector on this disk that starts a new loader, for one trial. GRUB removes it before it starts it |
 
 A counter that is unset or not made of `x` characters counts as bad. A generation in `VINTNER_ORDER` that is not a decimal integer is skipped.
 
@@ -66,7 +71,9 @@ The whole environment text, header included, must end within the first 512 bytes
 
 ## Boot algorithm
 
-1. `load_env`. If it fails, or `VINTNER_ORDER` is empty, boot recovery A and then recovery B without writing anything.
+1. `load_env`. If `VINTNER_LOADER` is set and Shift is not held, remove it with `save_env`, then `chainloader` that sector. If `save_env` fails or the sector is no boot sector, go on. The loader started that way begins again here, with the request gone.
+
+   If `load_env` fails, or `VINTNER_ORDER` is empty, boot recovery A and then recovery B without writing anything.
 2. For each generation in `VINTNER_ORDER` whose counter is not bad:
    1. Remove one `x` from its counter. A counter that becomes empty becomes `0`.
    2. Set `VINTNER_BOOTED` to the generation and write both variables with one `save_env`.
@@ -88,6 +95,8 @@ The menu is also shown, without Shift, when `VINTNER_TIMEOUT` holds a number of 
 ## Image token
 
 `grub.cfg` adds `vintner.image=<dir>` to the command line of every image it boots: `os-<gen>`, `recovery-a` or `recovery-b`, and a variant boot adds it after the variant's own command line (WO-0010 4.5). It is not in `slot.cfg` and not in the manifest. The kernel then tells which image booted after the bless service has cleared `VINTNER_BOOTED`, for `vintner status` ([`docs/status.md`](../../docs/status.md)). `ci/bios-trial` rows B23 to B25 show it on the guest's `/proc/cmdline`.
+
+`grub.cfg` also adds `vintner.loader=<a|b>`, from `vintner_loader`. A loader installed before updates of it existed does not set it, and is then never updated.
 
 ## One-shot request
 

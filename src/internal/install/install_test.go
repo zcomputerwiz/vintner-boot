@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zcomputerwiz/vintner-boot/src/internal/biosloader"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/fsid"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/gpt"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/gpt/gpttest"
@@ -440,10 +441,10 @@ func TestTheCoreImageFindsBootStorageByItsFATSerial(t *testing.T) {
 	if _, err := Deploy(context.Background(), e.opts); err != nil {
 		t.Fatal(err)
 	}
-	if want := EarlyConfig("1234-ABCD"); e.run.early != want {
+	if want := biosloader.EarlyConfig("1234-ABCD", "a"); e.run.early != want {
 		t.Errorf("early config %q, want %q", e.run.early, want)
 	}
-	if !strings.Contains(e.run.early, "--fs-uuid --set=root 1234-ABCD") || !strings.Contains(e.run.early, "set prefix=($root)/grub") {
+	if !strings.Contains(e.run.early, "--fs-uuid --set=root 1234-ABCD") || !strings.Contains(e.run.early, "set prefix=($root)/grub") || !strings.Contains(e.run.early, "set vintner_loader=a\n") {
 		t.Errorf("early config %q", e.run.early)
 	}
 }

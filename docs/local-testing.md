@@ -156,6 +156,7 @@ Then run a suite as its CI job does. Most build the recovery image first:
 | `secure-boot-uefi` | `recovery/build.sh && ci/secure-boot/run.sh uefi` |
 | `secure-boot-uefi-profiles` | `recovery/build.sh && ci/secure-boot/run.sh uefi profiles` |
 | `shared-esp` | `ci/shared-esp/run.sh` |
+| `bios-loader` | `ci/bios-loader/run.sh` |
 | `recovery-update-uefi`, `recovery-update-bios` | `recovery/build.sh && ci/recovery-update/run.sh <uefi\|bios>` |
 | `secure-boot-b` | `recovery/build.sh && ci/secure-boot-b/run.sh` |
 
