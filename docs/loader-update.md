@@ -12,6 +12,10 @@
 
 Any boot that takes the trial's turn without going through it counts as a failure: a person who picks Windows in the firmware's menu, or a generation that fails after the new loader started. The old loader stays then, and `vintner loader-update stage --retry` tries again.
 
+A start that does not reach `multi-user.target`, such as a product's Safe Mode, decides the trial like any other: the service belongs to `basic.target`. A start that does not reach `basic.target`, such as the rescue or emergency shell, leaves the trial unconfirmed.
+
+After `vintner-core` itself is updated from a version without this service, the service starts with the next boot, so the first shutdown that can prepare an update is the one after it.
+
 **Power cuts.** Before the trial has booted well, `BootOrder` leads to the old files, which are untouched. While they are replaced, `BootNext` leads to the new ones, each file is replaced by a rename, and both sets are known to start. The next healthy boot finishes what was interrupted. The unit tests cut the power after every step; `ci/shared-esp` does it once for real.
 
 ## The removable path and other systems
@@ -46,4 +50,4 @@ A product needs to call none of them. The state between boots is in `/var/lib/vi
 - A revocation (`dbx`, SBAT) that reaches the firmware before the new loader does.
 - `kexec` and soft reboots do not go through the firmware: the update waits for the next real restart.
 
-Tested by `src/internal/loaderupdate` and by rows 10 to 16 of [`ci/shared-esp`](../ci/shared-esp/README.md), with Secure Boot off and with tier B.
+Tested by `src/internal/loaderupdate` and by rows 10 to 16 of [`ci/shared-esp`](../ci/shared-esp/README.md), with Secure Boot off and with tier B; with Secure Boot off the trial is a start into a target without `multi-user.target`.

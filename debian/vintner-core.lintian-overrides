@@ -8,3 +8,5 @@ vintner-core: systemd-service-in-odd-location [etc/systemd/system/systemd-bless-
 vintner-core: systemd-service-in-odd-location [etc/systemd/system/systemd-boot-update.service]
 # The unit belongs in basic.target: it blesses the boot once boot-complete.target is reached.
 vintner-core: systemd-service-file-refers-to-unusual-wantedby-target basic.target [usr/lib/systemd/system/vintner-bless.service]
+# The trial of a new boot loader can be a start that never reaches multi-user.target.
+vintner-core: systemd-service-file-refers-to-unusual-wantedby-target basic.target [usr/lib/systemd/system/vintner-loader-update.service]
