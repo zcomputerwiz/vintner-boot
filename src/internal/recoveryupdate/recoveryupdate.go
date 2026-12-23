@@ -35,6 +35,10 @@ import (
 	"github.com/zcomputerwiz/vintner-boot/src/internal/uki"
 )
 
+// Steps is how many steps Stage has when it writes a slot: building the image,
+// writing it, putting it in place.
+const Steps = 3
+
 const (
 	// VersionFile holds the version of a recovery image, inside that image.
 	VersionFile = "/etc/vintner/version"
@@ -60,6 +64,7 @@ type Options struct {
 	}
 	Verifier secureboot.Verifier
 	Free     func(dir string) (uint64, error) // free bytes of the file system
+	Progress func(step int)                   // called at the start of each of the Steps; can be nil
 }
 
 func (o *Options) fill() {
@@ -71,6 +76,9 @@ func (o *Options) fill() {
 	}
 	if o.Verifier == nil {
 		o.Verifier = secureboot.SbverifyVerifier{}
+	}
+	if o.Progress == nil {
+		o.Progress = func(int) {}
 	}
 	if o.Free == nil {
 		o.Free = publish.RealDiskSpaceChecker{}.FreeBytes
@@ -231,6 +239,7 @@ func Stage(ctx context.Context, o Options, m *manifest.Manifest) (string, error)
 	if o.asked() {
 		return "not now: the next boot is meant for the recovery image", nil
 	}
+	o.Progress(1)
 	tmp, err := os.MkdirTemp("", "vintner-recovery")
 	if err != nil {
 		return "", err
@@ -275,11 +284,13 @@ func Stage(ctx context.Context, o Options, m *manifest.Manifest) (string, error)
 	} else if free < need {
 		return fmt.Sprintf("not now: boot storage has %d MiB free and the update needs %d MiB", free>>20, need>>20), nil
 	}
+	o.Progress(2)
 	if err := o.write(content); err != nil {
 		_ = os.RemoveAll(o.bs(nextDir))
 		return "", err
 	}
 	hit("recovery-written")
+	o.Progress(3)
 	if r.BIOS != nil {
 		if err := o.swapBIOS(slot, m.Tries); err != nil {
 			return "", err

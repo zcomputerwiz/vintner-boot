@@ -26,6 +26,7 @@ The version of a recovery image is the build date and a hash of what is in it. T
 
 It says why, and tries again at the next shutdown:
 
+- the battery is nearly empty, a UPS shuts the machine down, or the product asks for no update ([`shutdown-updates.md`](shutdown-updates.md));
 - the next boot is meant for the recovery image (`vintner next-boot recovery`): it is not replaced by one that has not started yet;
 - the backup has the new version already and it has not started yet, which happens after a damaged backup was replaced;
 - boot storage has too little room for one more recovery image and 4 MiB;
@@ -42,7 +43,7 @@ If both images are damaged there are no settings to take over, and the command f
 
 A product needs to call neither. The versions of both images are in `vintner status --json` (`recovery`, [`status.md`](status.md)). The version that started is in `/vintner/state/recovery-a-started` and `recovery-b-started` on boot storage; recovery images built before this feature do not write it.
 
-After `vintner-core` itself is updated from a version without this service, the service starts with the next boot, so the first shutdown that can update recovery is the one after it.
+Upgrading `vintner-core` leaves the service running, and starts it when it is new, so the next shutdown already does the work. Versions before this one stopped it at every upgrade, and the update came one restart later.
 
 ## Not covered
 

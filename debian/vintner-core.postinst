@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+#DEBHELPER#
+
+# The two updates at shutdown work when their units are stopped, so a unit that came
+# with this package has to be started, or the next shutdown would update nothing. Only
+# after a boot that was good, as at boot: starting them must not bless this boot.
+if [ "$1" = configure ] && [ -d /run/systemd/system ] && systemctl is-active --quiet vintner-bless.service; then
+	systemctl --system daemon-reload >/dev/null || true
+	deb-systemd-invoke start vintner-loader-update.service vintner-recovery-update.service >/dev/null || true
+fi

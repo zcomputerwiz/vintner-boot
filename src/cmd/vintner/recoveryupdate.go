@@ -46,7 +46,7 @@ func runRecoveryUpdate(args []string, stdout, stderr io.Writer) int {
 		return usage()
 	}
 	if *atShutdown {
-		if !systemStopping() {
+		if notAtThisShutdown("recovery-update", stdout) {
 			return 0
 		}
 		if _, err := os.Stat(*payloads); os.IsNotExist(err) {
@@ -76,7 +76,10 @@ func runRecoveryUpdate(args []string, stdout, stderr io.Writer) int {
 	}
 	var msg string
 	if sub == "stage" {
+		step, end := updateProgress("recovery", recoveryupdate.Steps)
+		o.Progress = step
 		msg, err = recoveryupdate.Stage(context.Background(), o, m)
+		msg += end()
 	} else {
 		msg, err = recoveryupdate.Status(o, m)
 	}
