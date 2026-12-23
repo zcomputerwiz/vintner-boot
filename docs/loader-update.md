@@ -1,0 +1,49 @@
+# Updating the boot loader
+
+`vintner install` writes the boot loader on the ESP: systemd-boot, and in Secure Boot tier B also Debian's shim and MokManager. A newer `vintner-platform` package brings newer ones in `/usr/lib/vintner/payloads`. `vintner loader-update` moves them to the ESP. No old file is touched until the new ones have started the machine once.
+
+## What happens
+
+`vintner-loader-update.service` does it without anybody asking:
+
+1. **At shutdown or restart** it compares the ESP with the installed package. When they differ it writes the new files to `\EFI\vintner\next` (systemd-boot signed with the machine key in tiers A and B), adds the boot entry `Vintner Boot (update)`, which is not in `BootOrder`, and sets the firmware's `BootNext` to it. `BootNext` is used once, whatever comes of it.
+2. **The next boot** starts the new files. When it is healthy (`vintner-bless.service` succeeded) the service copies them over the old ones, reads them back, and removes the entry and `\EFI\vintner\next`.
+3. **When the new loader does not start**, the machine has to be switched off and on once if it hangs. That boot uses the old files, through `BootOrder`. The service then removes the trial and does not try the same files again. The next package is a new update.
+
+Any boot that takes the trial's turn without going through it counts as a failure: a person who picks Windows in the firmware's menu, or a generation that fails after the new loader started. The old loader stays then, and `vintner loader-update stage --retry` tries again.
+
+**Power cuts.** Before the trial has booted well, `BootOrder` leads to the old files, which are untouched. While they are replaced, `BootNext` leads to the new ones, each file is replaced by a rename, and both sets are known to start. The next healthy boot finishes what was interrupted. The unit tests cut the power after every step; `ci/shared-esp` does it once for real.
+
+## The removable path and other systems
+
+`\EFI\BOOT` is updated only when the systemd-boot in it is vintner's. shim does not decide this, because another Debian can have the same shim there. No other system's file or boot entry is changed.
+
+## When it does nothing
+
+It says why, and tries again at the next shutdown:
+
+- the machine key is not enrolled (`machine_key` in [`status.md`](status.md));
+- the firmware has no boot entry for vintner, so there is nothing to fall back to (`vintner boot-entry` creates it);
+- `BootNext` is set already, for example by a product that restarts into another system;
+- the ESP has too little room for the new files, one more copy of the largest, and 1 MiB;
+- the last boot was not healthy, or did not come through UEFI.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `vintner loader-update status` | Says whether the boot loader is up to date; changes nothing |
+| `vintner loader-update stage [--retry]` | Step 1 now. `--at-shutdown` does nothing unless the system is stopping |
+| `vintner loader-update confirm` | Step 2 or 3 |
+
+A product needs to call none of them. The state between boots is in `/var/lib/vintner/loader-update.json`.
+
+## Not covered
+
+- **The recovery images** and **the BIOS boot path** (GRUB's core image, boot sector and `grub.cfg`) are not updated after the install.
+- `\loader\loader.conf` stays, because it holds the menu timeout.
+- A firmware that ignores `BootNext`, or deletes boot entries that are not in `BootOrder`, never tries the update: the old loader stays and the update is given up. Real firmware is WO-0010 6.1.
+- A revocation (`dbx`, SBAT) that reaches the firmware before the new loader does.
+- `kexec` and soft reboots do not go through the firmware: the update waits for the next real restart.
+
+Tested by `src/internal/loaderupdate` and by rows 10 to 16 of [`ci/shared-esp`](../ci/shared-esp/README.md), with Secure Boot off and with tier B.

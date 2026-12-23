@@ -1,0 +1,24 @@
+# Keeps the boot loader on the ESP up to date (docs/loader-update.md). At
+# shutdown it prepares the loader files of a newer vintner-platform package for
+# one trial; after the next healthy boot it puts them in place, or gives them up.
+# It needs vintner-bless.service, so it does neither on a boot that was not good.
+[Unit]
+Description=Update the vintner boot loader
+ConditionPathIsDirectory=/sys/firmware/efi/efivars
+Requires=vintner-bless.service
+After=vintner-bless.service
+# Units stop in the reverse order: packages installed at shutdown are there first.
+Before=unattended-upgrades.service
+RequiresMountsFor=/var/lib/vintner /usr/lib/vintner /etc/vintner
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/vintner loader-update confirm
+ExecStop=/usr/sbin/vintner loader-update stage --at-shutdown
+TimeoutStopSec=90
+StandardOutput=journal+console
+PrivateMounts=yes
+
+[Install]
+WantedBy=multi-user.target

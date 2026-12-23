@@ -23,6 +23,7 @@ The packages get a version that grows with every commit, so `apt` offers a newer
 | `/etc/dkms/framework.conf.d/vintner-publish.conf`, `/usr/lib/vintner/dkms-post-transaction` | DKMS `post_transaction`: publish after `dkms install`, `remove`, `unbuild` and `uninstall` (WO-0010 5.3) |
 | `/usr/share/initramfs-tools/hooks/plymouth-vintner` | puts the Plymouth theme into the initramfs (a package ships hooks here, not in `/etc/initramfs-tools/hooks/`) |
 | `/usr/lib/systemd/system/vintner-bless.service` | blesses the boot after `boot-complete.target`; enabled for `basic.target`, not started by the postinst |
+| `/usr/lib/systemd/system/vintner-loader-update.service` | updates the boot loader on the ESP at shutdown, with one trial boot ([`loader-update.md`](loader-update.md)); enabled for `multi-user.target`, not started by the postinst |
 | `/etc/systemd/system/systemd-bless-boot.service`, `.../systemd-boot-update.service` | symlinks to `/dev/null` (masks) |
 | `/etc/kernel/install.conf` | `layout=other` |
 | `/usr/share/plymouth/themes/vintner-bgrt/` | the theme |
