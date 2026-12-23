@@ -342,14 +342,27 @@ func TestStockLoadersStayWhenVintnerDoesNotStartYet(t *testing.T) {
 	sr.installed = []string{"grub-efi-amd64"}
 	os.MkdirAll(filepath.Join(e.esp, "EFI/Microsoft/Boot"), 0o755)
 	os.MkdirAll(filepath.Join(e.esp, "EFI/debian"), 0o755)
-	if _, err := Install(context.Background(), f); err != nil {
+	res, err := Install(context.Background(), f)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(res.NotStarted, "does not start vintner on UEFI") {
+		t.Errorf("the result does not say so: %q", res.NotStarted)
 	}
 	if !exists(filepath.Join(e.esp, "EFI/debian")) || len(sr.apt) != 0 {
 		t.Errorf("the stock loader was removed although vintner is not what the firmware starts (apt %v)", sr.apt)
 	}
 	if !strings.Contains(log.String(), "stock loaders were left in place") {
 		t.Errorf("the log does not say so:\n%s", log.String())
+	}
+
+	// What the command advises: the same again with --resume, started through UEFI.
+	f.Options.EFIVarDir = efivarEnv(t, e)
+	if res, err = Resume(context.Background(), f); err != nil {
+		t.Fatal(err)
+	}
+	if res.NotStarted != "" || len(sr.apt) != 1 {
+		t.Errorf("after --resume with UEFI variables: not started %q, apt %v", res.NotStarted, sr.apt)
 	}
 }
 

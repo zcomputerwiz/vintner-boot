@@ -234,6 +234,13 @@ if grep -q shared_esp=install /proc/cmdline; then
 		cmp -s /tmp/before /tmp/after && echo "NO-TIER-CHANGED: nothing"
 		install+=("${args[@]}")
 	fi
+	if [ -e /root/no-variables-first ]; then # as when the installer was started in BIOS mode
+		"${install[@]}" --efivars none > /tmp/first 2>&1
+		echo "NOT-STARTED: exit $? $(tail -n 3 /tmp/first | grep '^WARNING: ')"
+		echo "NOT-STARTED-ENTRIES: $(efibootmgr | grep -c 'Vintner Boot')"
+		echo "NOT-STARTED-STOCK: $(stock)"
+		install+=(--resume) # what the warning advises
+	fi
 	"${install[@]}"
 	echo "INSTALL-RC: $?"
 	echo "KEY: $(/usr/sbin/vintner status --json --boot-storage /mnt/bs | tr -d ' \n' | grep -o '"machine_key":[^,]*')"
@@ -488,6 +495,7 @@ for S in "${SCENARIOS[@]}"; do
 	else
 		echo | sudo tee "$MNT/root/install-args" >/dev/null
 	fi
+	[ "$S" != other ] || sudo touch "$MNT/root/no-variables-first"
 	unmount_all
 	packages same
 
@@ -503,6 +511,10 @@ for S in "${SCENARIOS[@]}"; do
 			grep -q '^exit [1-9].*refused: L7:.*--root-partuuid' <<<"$(get install REFUSAL)"
 		check "$S-0b-refuses-without-a-tier" "Secure Boot $(get install INSTALL-SB), no --secure-boot: $(get install NO-TIER); changed: $(get install NO-TIER-CHANGED)" \
 			[ "$(get install INSTALL-SB) $(get install NO-TIER | cut -d' ' -f1-2) $(get install NO-TIER-CHANGED)" = "1 exit 1 nothing" ]
+	fi
+	if [ "$S" = other ]; then
+		check "$S-0c-warns-when-uefi-does-not-start-it" "without UEFI variables: $(get install NOT-STARTED); vintner entries: $(get install NOT-STARTED-ENTRIES); stock packages: $(get install NOT-STARTED-STOCK)" \
+			[ "$(get install NOT-STARTED); $(get install NOT-STARTED-ENTRIES); $(get install NOT-STARTED-STOCK)" = "exit 0 WARNING: this machine does not start the installed system yet.; 0; $(get install STOCK-BEFORE)" ]
 	fi
 	check "$S-1-install" "exit $(get install INSTALL-RC); $(grep -c . "$OUT/$S-before.txt") files of other systems on a $ESP_MB MiB ESP" \
 		[ "$(get install INSTALL-RC)" = 0 ]

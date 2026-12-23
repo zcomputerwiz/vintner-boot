@@ -156,7 +156,8 @@ func finish(ctx context.Context, f FullOptions, dep *Deployment) (*Result, error
 		return fail("verify", err)
 	}
 
-	if took, why := dep.TookOver(); !took {
+	took, why := dep.TookOver()
+	if !took {
 		dep.d.rec("the stock loaders were left in place: %s", why)
 	} else {
 		removed, err := RemoveStock(ctx, f.Runner, f.TargetDir, f.ESPDir, dep.d.Layout.RootUUID)
@@ -171,6 +172,7 @@ func finish(ctx context.Context, f FullOptions, dep *Deployment) (*Result, error
 		}
 	}
 	res := dep.Result()
+	res.NotStarted = why
 	if err := checkGenerationOne(f.BootStorageDir); err != nil {
 		return fail("verify", err)
 	}
