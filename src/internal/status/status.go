@@ -41,17 +41,17 @@ const (
 
 // Report is the status.
 type Report struct {
-	Format         int     `json:"format"`
-	Firmware       string  `json:"firmware"`        // what the installation supports: uefi, bios or both
-	BootedFirmware string  `json:"booted_firmware"` // what this boot came through: uefi or bios
-	SecureBootTier string  `json:"secure_boot_tier"`
-	SecureBoot     *bool   `json:"secure_boot"` // enabled now; null where there is no such variable (BIOS)
+	Format         int    `json:"format"`
+	Firmware       string `json:"firmware"`        // what the installation supports: uefi, bios or both
+	BootedFirmware string `json:"booted_firmware"` // what this boot came through: uefi or bios
+	SecureBootTier string `json:"secure_boot_tier"`
+	SecureBoot     *bool  `json:"secure_boot"` // enabled now; null where there is no such variable (BIOS)
 	// MachineKey says whether the firmware (tier A) or shim (tier B) trusts the
 	// machine key: state.KeyEnrolled, KeyPending, KeyMissing or KeyUnknown. Null in
 	// a tier without one.
 	MachineKey *string `json:"machine_key"`
-	Modules        Modules `json:"modules"`
-	Tries          int     `json:"tries"`
+	Modules    Modules `json:"modules"`
+	Tries      int     `json:"tries"`
 
 	Generations  []Generation `json:"generations"`
 	NewestGood   *int         `json:"newest_good"`   // newest GOOD generation
