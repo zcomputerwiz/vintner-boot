@@ -115,8 +115,8 @@ check "mask-boot-update" "systemd-boot-update.service is masked (/dev/null)" \
 	test "$(sudo readlink "$D/etc/systemd/system/systemd-boot-update.service")" = /dev/null
 check "unit-enabled" "vintner-bless.service is enabled for basic.target" \
 	sudo test -L "$D/etc/systemd/system/basic.target.wants/vintner-bless.service"
-check "loader-update-enabled" "vintner-loader-update.service is enabled for multi-user.target" \
-	sudo test -L "$D/etc/systemd/system/multi-user.target.wants/vintner-loader-update.service"
+check "loader-update-enabled" "vintner-loader-update.service is enabled for basic.target" \
+	sudo test -L "$D/etc/systemd/system/basic.target.wants/vintner-loader-update.service"
 check "binary-static" "usr/sbin/vintner is a static executable" \
 	bash -c "sudo chroot '$D' sh -c 'ldd /usr/sbin/vintner 2>&1' | grep -qi 'not a dynamic'"
 

@@ -243,7 +243,6 @@ else
 	f=/sys/firmware/efi/efivars/LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 	[ -r "$f" ] && echo "ENTRY: $(cat "$f" | tail -c +5 | tr -d '\0')"
 	echo "SB: $(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c | tr -d ' ')"
-	systemctl start vintner-bless.service vintner-loader-update.service
 	echo "LOADER: $(cat /sys/firmware/efi/efivars/LoaderInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f | tail -c +5 | tr -d '\0')"
 	echo "CURRENT: $(efibootmgr | sed -n 's/^BootCurrent: //p')"
 	echo "STATUS: $(/usr/sbin/vintner status --json | tr -d ' \n')"
@@ -264,7 +263,7 @@ sudo chmod 0755 "$MNT/usr/local/sbin/shared-esp"
 sudo tee "$MNT/etc/systemd/system/shared-esp.service" >/dev/null <<'EOF'
 [Unit]
 Description=Shared ESP test
-After=multi-user.target vintner-bless.service getty.target serial-getty@ttyS0.service
+After=multi-user.target vintner-bless.service vintner-loader-update.service getty.target serial-getty@ttyS0.service
 
 [Service]
 Type=oneshot
@@ -415,10 +414,23 @@ cut_power_at() { # step, or nothing
 	fi
 	unmount_all
 }
+# The next starts end in a target without multi-user.target, as a product's Safe Mode does, or no more.
+safe_mode() { # on|off
+	LOOP=$(sudo losetup -P -f --show "$DISK")
+	sudo mount "${LOOP}p1" "$MNT"
+	sudo rm -f "$MNT/etc/systemd/system/default.target"
+	if [ "$1" = on ]; then
+		printf '[Unit]\nDescription=Safe Mode of the test\nRequires=basic.target\nWants=shared-esp.service\nAfter=basic.target\nAllowIsolate=yes\n' |
+			sudo tee "$MNT/etc/systemd/system/default.target" >/dev/null
+	fi
+	unmount_all
+}
 says() { grep -aq "vintner loader-update: .*$2" "$OUT/$S-$1.log.txt"; }
 own_entry() { # name: started by vintner's own boot entry, and there is no other of vintner's
 	grep -q "^NVRAM: Boot$(get "$1" CURRENT)\*\? Vintner Boot	" "$OUT/$S-$1.log.txt" && ! grep -q '^NVRAM: Boot.*(update)' "$OUT/$S-$1.log.txt"
 }
+was_safe_mode() { ! grep -aq "Reached target multi-user.target" "$OUT/$S-$1.log.txt"; }
+started_in_safe_mode() { ! was_safe_mode update1 && ran_vintner update3 && was_safe_mode update3; } # update1: an ordinary start
 update_finished() { ran_vintner update3 && says update3 "works and is in place"; }
 new_loader_stays() { ran_vintner update4 && own_entry update4 && [[ "$(get update4 LOADER)" == update-two--* ]] && says update4 "the next boot tries it once"; }
 trial_hangs() { # the firmware started the trial's entry, and no kernel followed
@@ -565,12 +577,17 @@ for S in "${SCENARIOS[@]}"; do
 		packages new
 		boot update1
 		check "$S-11-update-prepared" "at shutdown, with a newer package; this boot: $(get update1 LOADER)" says update1 "the next boot tries it once"
+		[ "$S" != own ] || safe_mode on
 		cut_power_at loader-copy
 		boot update2
 		check "$S-12-power-cut" "the trial boot is reset while it replaces the old loader" grep -aq "vintner-testpoint: loader-copy" "$OUT/$S-update2.log.txt"
 		cut_power_at
 		boot update3
 		check "$S-13-update-finished" "next power-on: $(get update3 LOADER)" update_finished
+		if [ "$S" = own ]; then
+			check "$S-13a-was-safe-mode" "that start did not reach multi-user.target" started_in_safe_mode
+			safe_mode off
+		fi
 		packages hang
 		boot update4
 		check "$S-14-new-loader-stays" "$(get update4 LOADER), through Boot$(get update4 CURRENT)" \

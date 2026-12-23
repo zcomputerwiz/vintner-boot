@@ -5,10 +5,15 @@
 [Unit]
 Description=Update the vintner boot loader
 ConditionPathIsDirectory=/sys/firmware/efi/efivars
+# Like vintner-bless.service it belongs to every start that reaches basic.target,
+# also one into a product's own Safe Mode target: that start can be the trial.
+# No default dependencies, because basic.target would wait for this unit then.
+DefaultDependencies=no
 Requires=vintner-bless.service
-After=vintner-bless.service
+After=basic.target vintner-bless.service
+Conflicts=shutdown.target
 # Units stop in the reverse order: packages installed at shutdown are there first.
-Before=unattended-upgrades.service
+Before=unattended-upgrades.service shutdown.target
 RequiresMountsFor=/var/lib/vintner /usr/lib/vintner /etc/vintner
 
 [Service]
@@ -21,4 +26,4 @@ StandardOutput=journal+console
 PrivateMounts=yes
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=basic.target
