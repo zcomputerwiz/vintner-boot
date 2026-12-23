@@ -11,7 +11,7 @@ While an update is being prepared or written, `/run/vintner/update.json` exists.
 ```
 
 - `update` is `recovery` or `loader`. One shutdown can have both, one after the other.
-- `step` counts from 1 to `steps`. The steps do not take equally long, so it is no percentage. For `recovery`: build and sign the image, write it, put it in place. For `loader`: sign, write.
+- `step` counts from 1 to `steps`. The steps do not take equally long, so it is no percentage. For `recovery`: build and sign the image, write it, put it in place. For `loader`: sign (UEFI) or build (BIOS), write.
 - There is no text to show: the wording and its language are the product's.
 - A process that is killed cannot remove the file. `/run` is empty after a restart.
 

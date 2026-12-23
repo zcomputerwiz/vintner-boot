@@ -469,6 +469,8 @@ EOF
 		--meta-out "$OUT/${CASE}-boot2-meta.json"
 
 	read_disk "$CASE_DISK" "${CASE}-read-boot2"
+	# Everything the evaluation needs was read from it; 12 of these take about 18 GB.
+	rm -f "$CASE_DISK"
 done
 
 # --- 5. Evaluation (§5) ------------------------------------------------------

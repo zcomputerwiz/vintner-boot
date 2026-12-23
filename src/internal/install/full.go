@@ -243,7 +243,7 @@ func Resume(ctx context.Context, f FullOptions) (*Result, error) {
 		if d.bootImg, err = os.ReadFile(o.Payload.Path(payload.GrubDir + "/boot.img")); err != nil || len(d.bootImg) != 512 {
 			return step(d.fail("check", fmt.Errorf("the payload's boot.img is not a 512-byte boot sector (%v)", err)))
 		}
-		if d.core, err = BuildCore(ctx, o.Runner, o.Payload, l.BootFS.UUID()); err != nil {
+		if d.core, err = BuildCore(ctx, o.Runner, o.Payload, l.BootFS.UUID(), "a"); err != nil {
 			return step(d.fail("core.img", err))
 		}
 		if int64(len(d.core)) > l.BIOSBoot.Size(512) {

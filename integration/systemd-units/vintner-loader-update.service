@@ -4,7 +4,9 @@
 # It needs vintner-bless.service, so it does neither on a boot that was not good.
 [Unit]
 Description=Update the vintner boot loader
-ConditionPathIsDirectory=/sys/firmware/efi/efivars
+# On UEFI, and on BIOS when the administrator or the product switched it on.
+ConditionPathIsDirectory=|/sys/firmware/efi/efivars
+ConditionPathExists=|/etc/vintner/bios-loader-update
 # Like vintner-bless.service it belongs to every start that reaches basic.target,
 # also one into a product's own Safe Mode target: that start can be the trial.
 # No default dependencies, because basic.target would wait for this unit then.

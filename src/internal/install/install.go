@@ -334,7 +334,7 @@ func (d *deployer) stage(ctx context.Context) error {
 	}
 	if d.bios {
 		fmt.Fprintln(d.Log, "building GRUB's core image")
-		if d.core, err = BuildCore(ctx, d.Runner, d.Payload, l.BootFS.UUID()); err != nil {
+		if d.core, err = BuildCore(ctx, d.Runner, d.Payload, l.BootFS.UUID(), "a"); err != nil {
 			return d.fail("core.img", err)
 		}
 		if int64(len(d.core)) > l.BIOSBoot.Size(512) {

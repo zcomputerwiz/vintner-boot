@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zcomputerwiz/vintner-boot/src/internal/biosloader"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/bootstorage"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/efivar"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/loaderupdate"
@@ -48,7 +49,9 @@ func runLoaderUpdate(args []string, stdout, stderr io.Writer) int {
 	efivars := fs.String("efivars", efivar.DefaultDir, "the efivarfs directory")
 	payloads := fs.String("payload-dir", payload.DefaultDir, "the payloads of vintner-platform")
 	sbDir := fs.String("secureboot-dir", "/etc/vintner/secureboot", "the machine key set")
-	stateFile := fs.String("state-file", loaderupdate.DefaultStateFile, "where the update is remembered between boots")
+	stateFile := fs.String("state-file", "", "where the update is remembered between boots (default: "+loaderupdate.DefaultStateFile+", on BIOS "+biosloader.DefaultStateFile+")")
+	cmdlineFile := fs.String("cmdline", "/proc/cmdline", "BIOS: the running kernel's command line")
+	disk := fs.String("disk", "", "BIOS: the whole disk (default: the one that holds boot storage)")
 	var retry, atShutdown *bool
 	if sub == "stage" {
 		retry = fs.Bool("retry", false, "try an update again that did not start before")
@@ -71,8 +74,20 @@ func runLoaderUpdate(args []string, stdout, stderr io.Writer) int {
 		return 0 // vintner-platform is not installed: there is nothing to update from
 	}
 	if st, err := os.Stat(*efivars); err != nil || !st.IsDir() {
-		fmt.Fprintln(stdout, "vintner loader-update: this boot did not come through UEFI: nothing to do")
-		return 0
+		if _, err := os.Stat("/sys/firmware/efi"); err == nil && *efivars == efivar.DefaultDir {
+			return fail(fmt.Errorf("%s is not mounted", *efivars))
+		}
+		a := biosLoaderArgs{sub: sub, bootStorage: *bootStorage, payloads: *payloads, stateFile: *stateFile, cmdlineFile: *cmdlineFile, dev: *disk}
+		if a.stateFile == "" {
+			a.stateFile = biosloader.DefaultStateFile
+		}
+		if sub == "stage" {
+			a.retry, a.atShutdown = *retry, *atShutdown
+		}
+		return runBIOSLoaderUpdate(a, stdout, stderr)
+	}
+	if *stateFile == "" {
+		*stateFile = loaderupdate.DefaultStateFile
 	}
 	if sub == "confirm" {
 		if st, err := loaderupdate.LoadState(*stateFile); err != nil {

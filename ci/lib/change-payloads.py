@@ -7,6 +7,8 @@ change-payloads.py <payload dir> <kind>...
 loader       systemd-boot calls itself "update-two--" (LoaderInfo) and works
 loader-hang  the same, and its entry point never returns
 recovery     the recovery image has the version "update-two"
+bios-loader  GRUB says "update-two: trying ..." on the serial console, and works
+bios-loader-hang  the same, and its first sector never returns
 
 For tests of loader-update and recovery-update only. MANIFEST is adapted.
 """
@@ -35,6 +37,18 @@ def loader(data, hang):
     return bytes(data)
 
 
+def grub(read, hang):
+    """GRUB's payload files: another program and another grub.cfg."""
+    kernel, cfg, diskboot = read("bios/i386-pc/kernel.img"), read("bios/grub.cfg"), read("bios/i386-pc/diskboot.img")
+    if b"update-two" not in cfg:
+        assert b"Welcome to GRUB!" in kernel and b"vintner: trying $1" in cfg
+        kernel = kernel.replace(b"Welcome to GRUB!", b"Welcome to TWO!!")
+        cfg = cfg.replace(b"vintner: trying $1", b"update-two: trying $1")
+    if hang:
+        diskboot = b"\xeb\xfe" + diskboot[2:]
+    return {"bios/i386-pc/kernel.img": kernel, "bios/grub.cfg": cfg, "bios/i386-pc/diskboot.img": diskboot}
+
+
 def cpio(name, content):
     """A newc archive with one file. The kernel unpacks it after the one before it."""
     def member(name, content, mode):
@@ -48,12 +62,14 @@ def cpio(name, content):
 
 def main():
     root, kinds = sys.argv[1], sys.argv[2:]
-    if not kinds or set(kinds) - {"loader", "loader-hang", "recovery"}:
+    if not kinds or set(kinds) - {"loader", "loader-hang", "recovery", "bios-loader", "bios-loader-hang"}:
         sys.exit(__doc__)
     read = lambda name: open(f"{root}/{name}", "rb").read()
     new = {}
     if "loader" in kinds or "loader-hang" in kinds:
         new[LOADER] = loader(read(LOADER), "loader-hang" in kinds)
+    if "bios-loader" in kinds or "bios-loader-hang" in kinds:
+        new.update(grub(read, "bios-loader-hang" in kinds))
     if "recovery" in kinds:
         new[VERSION] = b"update-two\n"
         initrd = read(INITRD)

@@ -7,7 +7,8 @@
 #
 #   ci/package/test-update-deb.sh <vintner-platform.deb> <out dir> <kind>...
 #
-# Kinds: loader, loader-hang, recovery (ci/lib/change-payloads.py). The version gets
+# Kinds: loader, loader-hang, recovery, bios-loader, bios-loader-hang
+# (ci/lib/change-payloads.py). The version gets
 # "+test.<kinds>.<seconds since 1970>", so a later one is an update of an earlier one of
 # the same kinds; dpkg -i also takes them in any other order. Never ship such a package.
 set -euo pipefail
