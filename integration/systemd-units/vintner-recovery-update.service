@@ -1,0 +1,25 @@
+# Keeps the recovery images on boot storage up to date (docs/recovery-update.md).
+# At shutdown it writes the recovery image of a newer vintner-platform package to
+# one slot. It needs vintner-bless.service: a boot that was not good leaves the
+# recovery images alone, because the next one may need them.
+[Unit]
+Description=Update the vintner recovery images
+DefaultDependencies=no
+Requires=vintner-bless.service
+# Units stop in the reverse order: this one before vintner-loader-update.service,
+# and after packages were installed at shutdown.
+After=basic.target vintner-bless.service vintner-loader-update.service
+Before=unattended-upgrades.service shutdown.target
+Conflicts=shutdown.target
+RequiresMountsFor=/var/lib/vintner /usr/lib/vintner /etc/vintner
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStop=/usr/sbin/vintner recovery-update stage --at-shutdown
+TimeoutStopSec=180
+StandardOutput=journal+console
+PrivateMounts=yes
+
+[Install]
+WantedBy=basic.target

@@ -19,6 +19,7 @@ import (
 	"github.com/zcomputerwiz/vintner-boot/src/internal/grubenv"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/manifest"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/publish"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/recoveryupdate"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/state"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/variants"
 )
@@ -87,6 +88,12 @@ func cmdBless(args []string) {
 		if err := blessRecovery(*recoverySlot, tries, *bootStorage, isUEFI); err != nil {
 			fmt.Fprintf(os.Stderr, "vintner bless: %v\n", err)
 			osExit(1)
+			return
+		}
+		// Which recovery version works here (docs/recovery-update.md). Without the
+		// record the backup only keeps its older version.
+		if err := recoveryupdate.RecordStart(*bootStorage, *recoverySlot, recoveryupdate.VersionFile); err != nil {
+			fmt.Fprintf(os.Stderr, "vintner bless: record the start: %v\n", err)
 		}
 		return
 	}

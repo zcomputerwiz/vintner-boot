@@ -304,6 +304,12 @@ func OSReleaseQuote(s string) string {
 	return b.String()
 }
 
+// RecoveryOSRelease is the .osrel of a recovery UKI. systemd-boot shows the title
+// and sorts by IMAGE_ID, so slot A comes before slot B whatever their versions.
+func RecoveryOSRelease(slot, version, title string) string {
+	return fmt.Sprintf("ID=debian\nIMAGE_ID=vintner-recovery-%s\nIMAGE_VERSION=%s\nPRETTY_NAME=%s\n", slot, version, OSReleaseQuote(title))
+}
+
 // MenuTitle is the text of an ordinary entry in both loaders: the product's
 // name and the day the generation was published, "WineExplorer (2026-11-07)",
 // so a person picks a generation by date (WO-0010 4.1). The kernel ABI is not

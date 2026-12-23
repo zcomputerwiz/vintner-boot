@@ -63,8 +63,11 @@ func TestVariantTitleInOSRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// uki.Read returns the value as written, quotes and escapes included.
-	want := "\"Debian GNU/Linux 13 (trixie) (2026-11-07): Mode sécurisé \\\"\\$x\\\"\""
+	raw := `PRETTY_NAME="Debian GNU/Linux 13 (trixie) (2026-11-07): Mode sécurisé \"\$x\""` + "\n"
+	if !strings.Contains(string(info.OSRel), raw) {
+		t.Errorf(".osrel is %q, want the line %q", info.OSRel, raw)
+	}
+	want := `Debian GNU/Linux 13 (trixie) (2026-11-07): Mode sécurisé "$x"`
 	if got := info.OSRelease["PRETTY_NAME"]; got != want {
 		t.Errorf("PRETTY_NAME %q, want %q", got, want)
 	}

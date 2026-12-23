@@ -117,6 +117,8 @@ check "unit-enabled" "vintner-bless.service is enabled for basic.target" \
 	sudo test -L "$D/etc/systemd/system/basic.target.wants/vintner-bless.service"
 check "loader-update-enabled" "vintner-loader-update.service is enabled for basic.target" \
 	sudo test -L "$D/etc/systemd/system/basic.target.wants/vintner-loader-update.service"
+check "recovery-update-enabled" "vintner-recovery-update.service is enabled for basic.target" \
+	sudo test -L "$D/etc/systemd/system/basic.target.wants/vintner-recovery-update.service"
 check "binary-static" "usr/sbin/vintner is a static executable" \
 	bash -c "sudo chroot '$D' sh -c 'ldd /usr/sbin/vintner 2>&1' | grep -qi 'not a dynamic'"
 
