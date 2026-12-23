@@ -218,11 +218,21 @@ if grep -q shared_esp=install /proc/cmdline; then
 	mount "$(blkid -t LABEL=BOOTSTORAGE -o device)" /mnt/bs
 	read -ra args < /root/install-args
 	install=(/usr/sbin/vintner install --disk "$esp_disk" --firmware uefi --target / --esp /boot/efi --boot-storage /mnt/bs
-		--payload-dir /root/vp/usr/lib/vintner/payloads --update-initramfs "${args[@]}")
+		--payload-dir /root/vp/usr/lib/vintner/payloads --update-initramfs)
 	if [ -s /root/root-partuuid ]; then # two systems on the disk: without the name it must refuse
 		"${install[@]}" > /tmp/refusal 2>&1
 		echo "REFUSAL: exit $? $(grep -m1 refused /tmp/refusal)"
 		install+=(--root-partuuid "$(cat /root/root-partuuid)")
+	fi
+	echo "INSTALL-SB: $(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c | tr -d ' ')"
+	if [ "${#args[@]}" -gt 0 ]; then # Secure Boot is on: without a tier it must refuse, and change nothing
+		boot_state() { (cd /boot/efi && find . -type f -print0 | sort -z | xargs -0 sha256sum); find /mnt/bs | sort; stock; efibootmgr; }
+		boot_state > /tmp/before
+		"${install[@]}" > /tmp/refusal 2>&1
+		echo "NO-TIER: exit $? $(grep -m1 'Secure Boot is on' /tmp/refusal)"
+		boot_state > /tmp/after
+		cmp -s /tmp/before /tmp/after && echo "NO-TIER-CHANGED: nothing"
+		install+=("${args[@]}")
 	fi
 	"${install[@]}"
 	echo "INSTALL-RC: $?"
@@ -276,6 +286,8 @@ if has_sb; then
 			-keyout "$K/$n.key" -out "$K/$n.crt" 2>/dev/null
 	done
 	sbsign --key "$K/windows.key" --cert "$K/windows.crt" --output "$OUT/windows-signed.efi" "$OUT/windows.efi" 2>/dev/null
+	# QEMU hands the installer's kernel straight to the firmware, which has to trust it.
+	sbsign --key "$K/windows.key" --cert "$K/windows.crt" --output "$OUT/vmlinuz-signed" "$OUT/vmlinuz" 2>/dev/null
 fi
 WIN=$OUT/windows
 if [ -n "$WINDOWS_ISO" ] && [ ! "$WIN/boot.wim" -nt ci/shared-esp/run.sh ]; then
@@ -327,10 +339,13 @@ boot() { # name [qemu options]: one start of the machine, until it powers off or
 	tr -d '\r' < "$log" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' > "$log.txt"
 }
 # Secure Boot on, as on a PC as sold: Microsoft's certificates in db (and the one of the
-# Windows stand-in). Then the first start: shim starts MokManager, and a person confirms.
+# Windows stand-in).
 secure_boot_on() {
 	virt-fw-vars -i "$OUT/$S-vars.fd" -o "$OUT/$S-vars.fd" --enroll-cert "$K/pk.crt" --add-db "$OWNER" "$K/windows.crt" \
 		--secure-boot > "$OUT/$S-enroll.txt" 2>&1
+}
+# The first start after the install: shim starts MokManager, and a person confirms.
+confirm_key() {
 	machine
 	python3 ci/mok-chain/drive.py "$OUT/$S-mokmanager.log" 180 --step "Enroll MOK" "<DN><CR>" --step "View key 0" "<DN><CR>" \
 		--step "Enroll the key(s)?" "<DN><CR>" --step "Password" "$MOK_PASSWORD<CR>" --step "Reboot" "<CR>" -- "${QEMU[@]}" -serial stdio
@@ -416,10 +431,17 @@ for S in "${SCENARIOS[@]}"; do
 	unmount_all
 
 	# The installer runs in a system that UEFI started: QEMU hands its kernel to OVMF.
-	boot install -kernel "$OUT/vmlinuz" -initrd "$OUT/initrd.img" -append "root=UUID=$ROOT_UUID ro console=ttyS0,115200 shared_esp=install"
+	KERNEL=$OUT/vmlinuz
+	if [ "$S" = secure-boot ]; then
+		secure_boot_on
+		KERNEL=$OUT/vmlinuz-signed
+	fi
+	boot install -kernel "$KERNEL" -initrd "$OUT/initrd.img" -append "root=UUID=$ROOT_UUID ro console=ttyS0,115200 shared_esp=install"
 	if [ "$S" = secure-boot ]; then
 		check "$S-0-refuses-to-guess-the-root" "two Debian systems on the disk, no --root-partuuid: $(get install REFUSAL)" \
 			grep -q '^exit [1-9].*refused: L7:.*--root-partuuid' <<<"$(get install REFUSAL)"
+		check "$S-0b-refuses-without-a-tier" "Secure Boot $(get install INSTALL-SB), no --secure-boot: $(get install NO-TIER); changed: $(get install NO-TIER-CHANGED)" \
+			[ "$(get install INSTALL-SB) $(get install NO-TIER | cut -d' ' -f1-2) $(get install NO-TIER-CHANGED)" = "1 exit 1 nothing" ]
 	fi
 	check "$S-1-install" "exit $(get install INSTALL-RC); $(grep -c . "$OUT/$S-before.txt") files of other systems on a $ESP_MB MiB ESP" \
 		[ "$(get install INSTALL-RC)" = 0 ]
@@ -437,8 +459,8 @@ for S in "${SCENARIOS[@]}"; do
 		cmp -s "$OUT/$S-want.txt" "$OUT/$S-after.txt"
 	if [ "$S" = secure-boot ]; then
 		rc=0
-		secure_boot_on || rc=$?
-		check "$S-4b-key-confirmed" "Secure Boot on; MokManager steps: exit $rc; the machine certificate is in shim's list" key_enrolled
+		confirm_key || rc=$?
+		check "$S-4b-key-confirmed" "MokManager steps: exit $rc; the machine certificate is in shim's list" key_enrolled
 	fi
 	boot first
 	check "$S-5-vintner-boots" "$(vintner_evidence first)" ran_vintner first

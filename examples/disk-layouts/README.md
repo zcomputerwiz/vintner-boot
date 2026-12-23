@@ -70,7 +70,7 @@ m  XBOOTLDR boot storage  2 GiB       created by the product's installer in free
 r  Linux root             ...         ext4
 ```
 
-Another operating system's loader entries and files on the ESP stay. `\EFI\BOOT\BOOTX64.EFI` is written only when no other operating system uses the ESP (R13), and a `Boot####` entry for `\EFI\vintner\systemd-bootx64.efi` is created (WO-0010 3.3). `ci/shared-esp` tests this layout with stand-ins for Windows and for another Debian, on a 100 MiB ESP; a real Windows is not tested (`docs/accepted-platforms.md`).
+Another operating system's loader entries and files on the ESP stay. `\EFI\BOOT\BOOTX64.EFI` is written only when no other operating system uses the ESP (R13), and a `Boot####` entry for `\EFI\vintner\systemd-bootx64.efi` is created (WO-0010 3.3). `ci/shared-esp` tests this layout on a 100 MiB ESP, with a stand-in for Windows and a real second Debian; an installed Windows is not tested (`docs/accepted-platforms.md`).
 
 ## What the root being md, LVM or LUKS means for boot storage
 
