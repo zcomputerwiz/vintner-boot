@@ -180,11 +180,39 @@ func TestInstallFull(t *testing.T) {
 		t.Errorf("stdout %q", out.String())
 	}
 
+	if strings.Contains(out.String(), "WARNING") {
+		t.Errorf("a warning although the machine starts vintner: %q", out.String())
+	}
+
 	// A second run finds an installed system and changes nothing.
 	out.Reset()
 	errb.Reset()
 	if rc := runInstall(args, &out, &errb); rc != 1 || !strings.Contains(errb.String(), "installed system") {
 		t.Errorf("second run: rc %d, stderr %q", rc, errb.String())
+	}
+}
+
+// Without UEFI variables and with another system on the ESP, nothing makes the
+// firmware start vintner in UEFI mode: the last lines say so.
+func TestInstallEndsWithAWarningWhenUEFIDoesNotStartIt(t *testing.T) {
+	bs := t.TempDir()
+	installTestHook = installHook(filepath.Join(bs, "publish.lock"))
+	defer func() { installTestHook = nil }()
+	esp := t.TempDir()
+	os.MkdirAll(filepath.Join(esp, "EFI/Microsoft/Boot"), 0o755)
+	var out, errb bytes.Buffer
+	if rc := runInstall([]string{"--disk", installDisk(t, true), "--firmware", "uefi", "--payload-dir", installPayload(t),
+		"--target", installTarget(t), "--esp", esp, "--boot-storage", bs}, &out, &errb); rc != 0 {
+		t.Fatalf("rc %d, stderr %q", rc, errb.String())
+	}
+	_, end, ok := strings.Cut(out.String(), "generation 1 is TRYING")
+	if !ok || !strings.Contains(end, "WARNING: this machine does not start the installed system yet") || !strings.HasSuffix(end, "until the first update.\n") || !strings.Contains(end, "--resume") {
+		t.Errorf("the output ends with %q", end)
+	}
+	out.Reset()
+	printNotStarted(&out, "x", "both")
+	if !strings.Contains(out.String(), "in BIOS mode only, not in UEFI mode") {
+		t.Errorf("both: %q", out.String())
 	}
 }
 

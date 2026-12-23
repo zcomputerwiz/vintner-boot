@@ -128,6 +128,9 @@ type Result struct {
 	// MOKPassword is set when tier B wrote a request for MokManager: the person
 	// at the console types it at the next boot.
 	MOKPassword string
+	// NotStarted is set when the installation is complete but the firmware does not
+	// start vintner in every mode that was asked for (TookOver): it says why.
+	NotStarted string
 }
 
 // Error is a failed step, with everything that was changed before it.
@@ -841,7 +844,7 @@ func (d *deployer) efiVarDir() string {
 func (d *deployer) cutoverNVRAM() error {
 	dir := d.efiVarDir()
 	if dir == "" {
-		d.rec("no UEFI variables here (the installer did not start through UEFI): no NVRAM boot entry is created; run vintner install --resume from the installed system, or rely on EFI/BOOT/BOOTX64.EFI")
+		d.rec("no UEFI variables here (the installer did not start through UEFI): no NVRAM boot entry is created; the firmware finds vintner only through EFI/BOOT/BOOTX64.EFI")
 		return nil
 	}
 	l := d.Layout

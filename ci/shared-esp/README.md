@@ -14,6 +14,7 @@ The installer runs inside a Debian 13 guest that OVMF started, so it writes real
 |---|---|
 | 0 | `secure-boot` only: with two Debian systems on the disk and no `--root-partuuid`, `vintner install` refuses (L7) |
 | 0b | `secure-boot` only: with Secure Boot on and no `--secure-boot`, `vintner install` refuses, and the ESP, boot storage, packages and boot entries are unchanged |
+| 0c | `other` only: a first `vintner install` without UEFI variables, as when the installer was started in BIOS mode, exits 0, makes no boot entry, keeps the stock packages and ends with a warning. The rows after it test what the warning advises: the same command with `--resume`, now with UEFI variables |
 | 1 | `vintner install` exits 0 |
 | 2 | `BootOrder` starts with the vintner entry |
 | 3 | the converted system's stock loader packages are purged |

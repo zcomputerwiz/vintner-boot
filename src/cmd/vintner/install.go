@@ -200,7 +200,21 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	fmt.Fprintf(stdout, "installed: %d changes; installation %s; generation 1 is TRYING and is blessed GOOD by the first boot that reaches boot-complete.target\n", len(res.Changed), res.Manifest.InstallationID)
+	if res.NotStarted != "" {
+		printNotStarted(stdout, res.NotStarted, *firmware)
+	}
 	return 0
+}
+
+// printNotStarted ends a successful installation that the firmware does not start
+// in UEFI mode. It is the last thing printed: the line in the middle of the
+// output is easy to miss, and the exit status is 0.
+func printNotStarted(w io.Writer, why, firmware string) {
+	what := "this machine starts the installed system in BIOS mode only, not in UEFI mode"
+	if firmware == "uefi" {
+		what = "this machine does not start the installed system yet"
+	}
+	fmt.Fprintf(w, "\nWARNING: %s.\n  Reason: %s.\n  To change that, start the installer in UEFI mode and run the same command there with --resume added. That works only until the first update.\n", what, why)
 }
 
 // blockDisk is the disk opened for the BIOS boot code. DropCache asks the
