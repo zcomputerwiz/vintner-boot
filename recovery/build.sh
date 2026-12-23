@@ -75,7 +75,7 @@ ROOT=$OUT/root
 INITRD=$OUT/initrd
 # A source package has no .git, and dpkg-buildpackage sets SOURCE_DATE_EPOCH.
 REV=$(git rev-parse --short HEAD 2>/dev/null || echo nogit)
-VERSION=$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m%d)-$REV
+DATE=$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m%d)
 
 if [ "$UKI_ONLY" = "1" ] && [ -f "$OUT/vmlinuz" ] && [ -f "$OUT/initrd.img" ] && [ -f "$ROOT/usr/lib/systemd/ukify" ]; then
 	echo "Skipping initrd build (--uki-only)"
@@ -125,8 +125,6 @@ else
 	(cd src && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w" -o "../$INITRD/usr/sbin/vintner" ./cmd/vintner)
 	echo "vintner $REV ($(go version | cut -d' ' -f3))" >> "$OUT/versions.txt"
 	install -m 0755 recovery/initramfs/init "$INITRD/init"
-	echo "$VERSION" > "$INITRD/etc/vintner/version"
-	echo "$VERSION" > "$OUT/version" # debian/stage-payloads.sh ships it; vintner install records it
 	grep -v '^#' recovery/initramfs/modules.list > "$INITRD/etc/vintner/modules"
 	cp "$ROOT/usr/lib/modules/$ABI"/modules.{order,builtin,builtin.modinfo} "$INITRD/lib/modules/$ABI/"
 	while read -r m; do
@@ -138,9 +136,22 @@ else
 	done
 	depmod -b "$INITRD" "$ABI"
 	echo "modules: $(find "$INITRD/lib/modules" -name '*.ko' | wc -l), $(du -sh "$INITRD/lib/modules" | cut -f1)" >> "$OUT/versions.txt"
+	# The version says what is in the image: vintner recovery-update replaces an
+	# installed one when the versions differ (docs/recovery-update.md), and neither the
+	# date nor the revision tells two package builds apart.
+	rm -f "$INITRD/etc/vintner/version"
+	CONTENT=$({
+		(cd "$INITRD" && find . -printf '%p %m %l\n' | LC_ALL=C sort && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+		sha256sum < "$ROOT/boot/vmlinuz-$ABI"
+		sha256sum < "$ROOT/usr/lib/systemd/boot/efi/linuxx64.efi.stub"
+	} | sha256sum | cut -c1-12)
+	echo "$DATE-$CONTENT" > "$INITRD/etc/vintner/version"
+	echo "$DATE-$CONTENT" > "$OUT/version" # debian/stage-payloads.sh ships it; vintner install records it
 	(cd "$INITRD" && find . | LC_ALL=C sort | cpio -o -H newc --owner=0:0 --quiet | xz -9 --check=crc32 -T1) > "$OUT/initrd.img" # the kernel needs crc32 checks
 	cp "$ROOT/boot/vmlinuz-$ABI" "$OUT/vmlinuz"
 fi
+
+VERSION=$(cat "$OUT/version")
 
 # UKIs per ADR-0003: IMAGE_ID sorts recovery A above B; recovery B never carries a counter.
 sign_args=()

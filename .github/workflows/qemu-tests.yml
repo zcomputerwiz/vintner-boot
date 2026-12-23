@@ -92,6 +92,12 @@ jobs:
           - name: shared-esp
             run: ci/shared-esp/run.sh
             out: ci/out/shared-esp
+          - name: recovery-update-uefi
+            run: recovery/build.sh && ci/recovery-update/run.sh uefi
+            out: ci/out/recovery-update/uefi
+          - name: recovery-update-bios
+            run: recovery/build.sh && ci/recovery-update/run.sh bios
+            out: ci/out/recovery-update/bios
           - name: root-luks
             run: ci/root-storage/run.sh luks
             out: ci/out/root-storage-luks
@@ -129,7 +135,7 @@ jobs:
             debootstrap debian-archive-keyring dosfstools cryptsetup lvm2 mdadm swtpm
 
       - name: Set up Go
-        if: matrix.name == 'uefi-bless' || matrix.name == 'shared-esp' || matrix.name == 'bios-bless' || matrix.name == 'lifecycle-uefi' || matrix.name == 'lifecycle-bios' || matrix.name == 'fallback-uefi' || matrix.name == 'fallback-uefi-profiles' || matrix.name == 'fallback-bios' || matrix.name == 'publish-uefi' || matrix.name == 'publish-bios' || matrix.name == 'candidate-uefi' || matrix.name == 'candidate-uefi-profiles' || matrix.name == 'candidate-bios' || matrix.name == 'interrupt-uefi' || matrix.name == 'interrupt-bios' || matrix.name == 'profiles-uefi' || matrix.name == 'profiles-interrupt-uefi' || matrix.name == 'graphics-uefi' || matrix.name == 'graphics-bios' || matrix.name == 'secure-boot-uefi' || matrix.name == 'secure-boot-uefi-profiles' || matrix.name == 'secure-boot-b'
+        if: matrix.name == 'uefi-bless' || matrix.name == 'recovery-update-uefi' || matrix.name == 'recovery-update-bios' || matrix.name == 'shared-esp' || matrix.name == 'bios-bless' || matrix.name == 'lifecycle-uefi' || matrix.name == 'lifecycle-bios' || matrix.name == 'fallback-uefi' || matrix.name == 'fallback-uefi-profiles' || matrix.name == 'fallback-bios' || matrix.name == 'publish-uefi' || matrix.name == 'publish-bios' || matrix.name == 'candidate-uefi' || matrix.name == 'candidate-uefi-profiles' || matrix.name == 'candidate-bios' || matrix.name == 'interrupt-uefi' || matrix.name == 'interrupt-bios' || matrix.name == 'profiles-uefi' || matrix.name == 'profiles-interrupt-uefi' || matrix.name == 'graphics-uefi' || matrix.name == 'graphics-bios' || matrix.name == 'secure-boot-uefi' || matrix.name == 'secure-boot-uefi-profiles' || matrix.name == 'secure-boot-b'
         uses: actions/setup-go@v7
         with:
           go-version-file: src/go.mod

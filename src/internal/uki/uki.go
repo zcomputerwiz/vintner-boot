@@ -102,6 +102,8 @@ func readSection(sec *pe.Section) ([]byte, error) {
 	return data, nil
 }
 
+var osReleaseEscapes = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\$`, `$`, "\\`", "`")
+
 // parseOSRelease parses os-release formatted data into a map.
 func parseOSRelease(data []byte) map[string]string {
 	m := make(map[string]string)
@@ -124,6 +126,8 @@ func parseOSRelease(data []byte) map[string]string {
 			unquoted, err := strconv.Unquote(val)
 			if err == nil {
 				val = unquoted
+			} else if len(val) >= 2 { // os-release also escapes $ and `, which Go does not know
+				val = osReleaseEscapes.Replace(val[1 : len(val)-1])
 			}
 		} else if strings.HasPrefix(val, "'") && strings.HasSuffix(val, "'") {
 			if len(val) >= 2 {

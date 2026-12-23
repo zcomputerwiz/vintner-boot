@@ -24,6 +24,7 @@ The packages get a version that grows with every commit, so `apt` offers a newer
 | `/usr/share/initramfs-tools/hooks/plymouth-vintner` | puts the Plymouth theme into the initramfs (a package ships hooks here, not in `/etc/initramfs-tools/hooks/`) |
 | `/usr/lib/systemd/system/vintner-bless.service` | blesses the boot after `boot-complete.target`; enabled for `basic.target`, not started by the postinst |
 | `/usr/lib/systemd/system/vintner-loader-update.service` | updates the boot loader on the ESP at shutdown, with one trial boot ([`loader-update.md`](loader-update.md)); enabled for `basic.target`, not started by the postinst |
+| `/usr/lib/systemd/system/vintner-recovery-update.service` | updates the recovery images on boot storage at shutdown ([`recovery-update.md`](recovery-update.md)); enabled for `basic.target`, not started by the postinst |
 | `/etc/systemd/system/systemd-bless-boot.service`, `.../systemd-boot-update.service` | symlinks to `/dev/null` (masks) |
 | `/etc/kernel/install.conf` | `layout=other` |
 | `/usr/share/plymouth/themes/vintner-bgrt/` | the theme |
@@ -60,10 +61,10 @@ Everything is under `/usr/lib/vintner/payloads/`. The package has **no maintaine
 | `uefi/linuxx64.efi.stub` | `systemd-boot-efi` | the stub `ukify` puts before a kernel, for the recovery UKIs |
 | `uefi/loader.conf` | `firmware/uefi/loader.conf` | `\loader\loader.conf` |
 | `uefi/shimx64.efi` | `shim-signed` (`shimx64.efi.signed`, downloaded) | Secure Boot tier B: `\EFI\vintner\shimx64.efi` and the removable `BOOTX64.EFI` ([`secure-boot.md`](secure-boot.md) §8.2) |
-| `uefi/mmx64.efi` | `shim-helpers-amd64-signed` (`mmx64.efi.signed`, downloaded) | tier B: MokManager, `\EFI\vintner\mmx64.efi` |
+| `uefi/mmx64.efi` | `shim-helpers-amd64-signed` (`mmx64.efi.signed`, downloaded) | tier B: MokManager, `\EFI\vintner\mmx64.efi`. WineExplorer copies this file to its installation medium, so its path must not change |
 | `bios/i386-pc/` | `grub-pc-bin` (Build-Depends) | what `grub-mkimage -d` reads: `boot.img`, `kernel.img`, `diskboot.img`, `lzma_decompress.img`, `moddep.lst` and every module. None of GRUB's own programs is shipped, and the modules are not stripped (GRUB reads their symbol tables; `debian/vintner-platform.lintian-overrides`) |
 | `bios/grub.cfg`, `bios/core-modules.txt` | `firmware/bios/` | the static configuration and the modules `core.img` is built with |
-| `recovery/vmlinuz`, `recovery/initrd.img`, `recovery/versions.txt`, `recovery/version` | `recovery/build.sh --no-uki` | the recovery kernel and initramfs, the package versions they came from, and the recovery version string that `vintner install` records in the manifest |
+| `recovery/vmlinuz`, `recovery/initrd.img`, `recovery/versions.txt`, `recovery/version` | `recovery/build.sh --no-uki` | the recovery kernel and initramfs, the package versions they came from, and the recovery version string (build date and a hash of the content) that `vintner install` records in the manifest and `vintner recovery-update` compares ([`recovery-update.md`](recovery-update.md)) |
 | `VERSIONS` | | package versions of the four Debian sources and of the recovery packages |
 | `MANIFEST` | | `sha256sum` of every other file; what "deploy and verify" checks against |
 

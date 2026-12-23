@@ -606,8 +606,7 @@ func (d *deployer) recoveryUKI(ctx context.Context, slot, cmdline, version strin
 	}
 	defer os.RemoveAll(tmp)
 	osrel := filepath.Join(tmp, "osrel")
-	content := fmt.Sprintf("ID=debian\nIMAGE_ID=vintner-recovery-%s\nIMAGE_VERSION=%s\nPRETTY_NAME=%s\n",
-		slot, version, publish.OSReleaseQuote(d.recoveryTitle(slot)))
+	content := publish.RecoveryOSRelease(slot, version, d.recoveryTitle(slot))
 	if err := os.WriteFile(osrel, []byte(content), 0o600); err != nil {
 		return err
 	}

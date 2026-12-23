@@ -1,0 +1,22 @@
+# Recovery image updates
+
+`run.sh uefi | bios` updates the recovery images of an installed machine as [`docs/recovery-update.md`](../../docs/recovery-update.md) describes. On UEFI Secure Boot is on, with the machine key in `db` (tier A). The disk has both firmwares' files, so each run also replaces the other's.
+
+The newer package is the package under test with another version: a small archive after the initramfs replaces `/etc/vintner/version`. Shutdowns are normal ones, and every start of a recovery image is a real one that checks itself and records its version.
+
+| Row | What must happen |
+|---|---|
+| 1 | Somebody asked for recovery at the next boot: the shutdown leaves the images alone. The service was started by the boot |
+| 2 | The installed recovery A starts |
+| 3 | A reset in the middle of the update (UEFI: the new image is in place and not recorded; BIOS: slot A is missing); the backup is byte for byte the same |
+| 4 | The next shutdown finishes it, and the backup is still the same |
+| 5 | The backup waits, because the new version has not started |
+| 6 | The new recovery A starts |
+| 7 | The next shutdown gives the backup the new version |
+| 8 | The manifest has the new version for both |
+| 9 | Recovery A was deleted: the new backup starts |
+| 10 | The shutdown after it writes recovery A again, with the backup's settings |
+| 11 | Everything is up to date |
+| 12 | The rewritten recovery A starts |
+
+Results: `ci/out/recovery-update/<firmware>/rows.tsv`; the console of each start is in `<n>.txt`.

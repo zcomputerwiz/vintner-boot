@@ -167,7 +167,7 @@ A product that cannot accept this window uses the two-step order where the stock
 - shim applies `dbx`, its own `MokListX` and SBAT to the machine-signed loader as to any other program (R1, R2). A raised SBAT level can therefore refuse a loader that the MOK list vouches for, and a shim update is a platform update in the sense of architecture §12 risk 8: the new shim and a loader that satisfies its SBAT level go out together, both verified before either replaces the old one.
 - The Microsoft 2011 CA expired on June 27, 2026. Firmware does not check expiry, and Debian's shim carries the 2023 signature as well, so both kinds of `db` start it today (C1, C2). A firmware whose `db` has neither, or whose `dbx` lists this shim, refuses it before anything of vintner's runs (C3); the installer cannot repair that and must say so.
 
-- **Updates.** `vintner loader-update` replaces shim, MokManager and systemd-boot after a trial boot ([`loader-update.md`](loader-update.md)). The machine key stays the same, so nothing has to be confirmed again. The recovery images are not updated yet.
+- **Updates.** `vintner loader-update` replaces shim, MokManager and systemd-boot after a trial boot ([`loader-update.md`](loader-update.md)). The machine key stays the same, so nothing has to be confirmed again. `vintner recovery-update` replaces the recovery images, signed with the same key ([`recovery-update.md`](recovery-update.md)).
 
 ### 8.7 Out-of-tree modules (5.3)
 

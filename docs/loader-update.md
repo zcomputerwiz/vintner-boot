@@ -44,7 +44,7 @@ A product needs to call none of them. The state between boots is in `/var/lib/vi
 
 ## Not covered
 
-- **The recovery images** and **the BIOS boot path** (GRUB's core image, boot sector and `grub.cfg`) are not updated after the install.
+- **The BIOS boot path** (GRUB's core image, boot sector and `grub.cfg`) is not updated after the install. The recovery images are, by [`vintner recovery-update`](recovery-update.md).
 - `\loader\loader.conf` stays, because it holds the menu timeout.
 - A firmware that ignores `BootNext`, or deletes boot entries that are not in `BootOrder`, never tries the update: the old loader stays and the update is given up. Real firmware is WO-0010 6.1.
 - A revocation (`dbx`, SBAT) that reaches the firmware before the new loader does.
