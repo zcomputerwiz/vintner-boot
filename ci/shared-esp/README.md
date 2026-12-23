@@ -8,11 +8,12 @@ The installer runs inside a Debian 13 guest that OVMF started, so it writes real
 |---|---|
 | `own` | the stock loader of the system that is converted |
 | `other` | another Debian's: its `grub.cfg` names a filesystem that the converted system does not have. The converted system has `shim-signed` installed, whose removal script runs `grub-install` when it finds `\EFI\debian` |
-| `secure-boot` | a real second Debian's, on its own partition, with Debian's own signed shim and GRUB. vintner is installed with `--secure-boot B`; then Secure Boot is turned on with Microsoft's certificates in `db`, as on a PC as sold, and the machine key is confirmed in MokManager |
+| `secure-boot` | a real second Debian's, on its own partition, with Debian's own signed shim and GRUB. Secure Boot is on from the start with Microsoft's certificates in `db`, as on a PC as sold; vintner is installed with `--secure-boot B` and the machine key is confirmed in MokManager |
 
 | Row | Pass when |
 |---|---|
 | 0 | `secure-boot` only: with two Debian systems on the disk and no `--root-partuuid`, `vintner install` refuses (L7) |
+| 0b | `secure-boot` only: with Secure Boot on and no `--secure-boot`, `vintner install` refuses, and the ESP, boot storage, packages and boot entries are unchanged |
 | 1 | `vintner install` exits 0 |
 | 2 | `BootOrder` starts with the vintner entry |
 | 3 | the converted system's stock loader packages are purged |
@@ -28,6 +29,6 @@ The installer runs inside a Debian 13 guest that OVMF started, so it writes real
 
 **A real Windows, locally.** With `WINDOWS_ISO=<a Windows 11 installation image>`, `secure-boot` starts Windows PE from that image through Microsoft's own signed boot manager on the shared ESP. Windows PE itself reports that Secure Boot is on. The ESP is 800 MiB then, because Windows PE has to lie on it. Nothing is installed and nothing from the image is in this repository, so CI does not run this. Last run 2026-12-22 with Windows 11 build 26100.9457: all rows PASS.
 
-Not covered: an installed Windows (which can put its own entry first again; `vintner bless` reports that and `vintner boot-entry` repairs it), BitLocker, real firmware, tier A on a shared ESP, and installing while Secure Boot is already on (here it is turned on after the install).
+Not covered: an installed Windows (which can put its own entry first again; `vintner bless` reports that and `vintner boot-entry` repairs it), BitLocker, real firmware, and tier A on a shared ESP. QEMU starts the kernel that runs the installer directly, so it is signed with a test key in `db` and does not come through shim.
 
 Run it with `ci/shared-esp/run.sh`, or one scenario with `ci/shared-esp/run.sh other`. Results are in `ci/out/shared-esp/results.tsv`.

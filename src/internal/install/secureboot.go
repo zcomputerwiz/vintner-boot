@@ -116,7 +116,7 @@ func (d *deployer) newInstallationID() (string, error) {
 func (d *deployer) checkSecureBoot() error {
 	switch d.SecureBootTier {
 	case "", "none":
-		return nil
+		return d.checkSecureBootOff()
 	case "A", "B":
 	default:
 		return fmt.Errorf("Secure Boot tier %q is not implemented: only none, A and B are", d.SecureBootTier)
@@ -331,7 +331,21 @@ func (d *deployer) mokVarDir() string {
 	return ""
 }
 
-// checkEnrolled runs before the takeover. Tier A refuses to take booting over
+// checkSecureBootOff refuses an installation without a tier on a machine whose
+// firmware enforces Secure Boot: vintner's loader is unsigned then, the firmware
+// would refuse it, and with the stock loaders removed the system would not start.
+func (d *deployer) checkSecureBootOff() error {
+	if !d.uefi {
+		return nil
+	}
+	if dir := d.efiVarDir(); dir == "" || !efivar.SecureBootEnabled(dir) {
+		return nil
+	}
+	return errors.New("Secure Boot is on, and without --secure-boot vintner's loader is not signed: the firmware would refuse it and this system would not start. Install with --secure-boot B (or A), or turn Secure Boot off in the firmware's settings first. If the target is for another machine, use --efivars none")
+}
+
+// checkEnrolled runs before the takeover. Without a tier, Secure Boot must (still)
+// be off. Tier A refuses to take booting over
 // unless the machine certificate is in the firmware's db: with Secure Boot on,
 // the firmware would refuse vintner's loader and, once the stock loaders are
 // removed, nothing would start. Tier B takes over once the certificate is in
@@ -348,7 +362,7 @@ func (d *deployer) checkEnrolled() error {
 	case "B":
 		return d.requestMOK()
 	}
-	return nil
+	return d.checkSecureBootOff()
 }
 
 func (d *deployer) checkDB() error {

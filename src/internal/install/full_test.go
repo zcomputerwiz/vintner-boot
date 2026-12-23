@@ -571,3 +571,73 @@ func TestUpdateInitramfsThatLeavesItStaleFails(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func setSecureBoot(t *testing.T, dir string, v byte) {
+	t.Helper()
+	if err := efivar.Set(dir, "SecureBoot", efivar.GlobalVariable, efivar.BootAttrs, []byte{v}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Without a tier the loader is unsigned: with Secure Boot on the firmware would
+// refuse it, so nothing may be written.
+func TestInstallWithoutATierRefusesWhenSecureBootIsOn(t *testing.T) {
+	for _, tier := range []string{"", "none"} {
+		e, sr, f, _ := fullEnv(t, "uefi")
+		sr.installed = []string{"shim-signed", "grub-efi-amd64"}
+		f.EFIVarDir = efivarEnv(t, e)
+		f.SecureBootTier = tier
+		setSecureBoot(t, f.EFIVarDir, 1)
+		_, err := Install(context.Background(), f)
+		if err == nil || !strings.Contains(err.Error(), "Secure Boot is on") {
+			t.Fatalf("tier %q: Install: %v", tier, err)
+		}
+		if exists(filepath.Join(e.esp, "EFI/vintner")) || exists(filepath.Join(e.bs, "vintner/state")) || len(sr.apt) != 0 {
+			t.Errorf("tier %q: a refused installation changed something", tier)
+		}
+		if entries, _ := efivar.BootEntries(f.EFIVarDir); len(entries) != 1 {
+			t.Errorf("tier %q: boot entries %v", tier, entries)
+		}
+	}
+}
+
+// Secure Boot off, and a target for another machine, are not refused.
+func TestInstallWithoutATierWhenSecureBootDoesNotMatter(t *testing.T) {
+	for name, set := range map[string]func(*FullOptions){
+		"off":             func(f *FullOptions) { setSecureBoot(t, f.EFIVarDir, 0) },
+		"another machine": func(f *FullOptions) { setSecureBoot(t, f.EFIVarDir, 1); f.NoEFIVars = true },
+	} {
+		e, _, f, _ := fullEnv(t, "uefi")
+		f.EFIVarDir = efivarEnv(t, e)
+		set(&f)
+		if _, err := Install(context.Background(), f); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Secure Boot turned on between a failed installation and --resume.
+func TestResumeWithoutATierRefusesWhenSecureBootIsOn(t *testing.T) {
+	e, sr, f, _ := tierBEnv(t)
+	f.EFIVarDir = filepath.Join(t.TempDir(), "none")
+	if _, err := Install(context.Background(), f); err == nil {
+		t.Fatal("Install took over without UEFI variables")
+	}
+	m, err := manifest.Load(filepath.Join(e.bs, "vintner/state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SecureBootTier = "none"
+	d := &deployer{Options: f.Options, m: m, uefi: true}
+	d.EFIVarDir = efivarEnv(t, e)
+	if err := d.checkEnrolled(); err != nil {
+		t.Fatalf("Secure Boot off: %v", err)
+	}
+	setSecureBoot(t, d.EFIVarDir, 1)
+	if err := d.checkEnrolled(); err == nil || !strings.Contains(err.Error(), "Secure Boot is on") {
+		t.Fatalf("Secure Boot on: %v", err)
+	}
+	if len(sr.apt) != 0 {
+		t.Error("the stock loader was purged")
+	}
+}
