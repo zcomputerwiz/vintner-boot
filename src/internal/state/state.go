@@ -588,30 +588,73 @@ func Keep(m *manifest.Manifest) (keep, remove []int, overBudget bool) {
 	return keep, remove, overBudget
 }
 
-// mokReport says what is wrong with tier B's enrollment: the machine
-// certificate must be in the MOK list that shim passed to this boot. The
-// configuration-table copy in /sys is read only on the real efivarfs, so that a
-// test's directory stands alone.
-func mokReport(dir, efivarsDir, secureBootDir string) string {
-	der, err := os.ReadFile(filepath.Join(secureBootDir, "cert.der"))
-	if err != nil {
-		return fmt.Sprintf("secure boot tier B: the machine certificate cannot be read: %v", err)
+// What the firmware or shim knows of the machine key (MachineKey).
+const (
+	KeyEnrolled = "enrolled" // trusted: in shim's MOK list (tier B) or the firmware's db (tier A)
+	KeyPending  = "pending"  // tier B: MokManager asks a person to confirm it at the next boot
+	KeyMissing  = "missing"  // neither: with Secure Boot on, nothing vintner signed would start
+	KeyUnknown  = "unknown"  // it could not be checked; the error says why
+)
+
+// MachineKey says whether the machine certificate is enrolled where the tier
+// needs it. It is empty for a tier without a machine key. The error is set only
+// with KeyUnknown.
+func MachineKey(tier, efivarsDir, secureBootDir string, isUEFI bool) (string, error) {
+	if !manifest.SignedTier(tier) {
+		return "", nil
 	}
-	mokVarDir := ""
-	if efivarsDir == "" || efivarsDir == efivar.DefaultDir {
-		mokVarDir = secureboot.DefaultMOKVarDir
+	if !isUEFI {
+		return KeyUnknown, errors.New("this boot did not come through UEFI")
+	}
+	dir, mokVarDir := efivarsDir, ""
+	if dir == "" || dir == efivar.DefaultDir {
+		dir, mokVarDir = efivar.DefaultDir, secureboot.DefaultMOKVarDir
+	}
+	cert := filepath.Join(secureBootDir, "cert.der")
+	der, err := os.ReadFile(cert)
+	if err != nil {
+		return KeyUnknown, fmt.Errorf("the machine certificate cannot be read: %w", err)
+	}
+	if tier == "A" {
+		ok, err := secureboot.CertEnrolled(dir, cert)
+		switch {
+		case err != nil:
+			return KeyUnknown, fmt.Errorf("cannot read the firmware's db: %w", err)
+		case ok:
+			return KeyEnrolled, nil
+		}
+		return KeyMissing, nil
 	}
 	ok, err := secureboot.MOKEnrolled(dir, mokVarDir, der)
 	if err != nil {
-		return fmt.Sprintf("secure boot tier B: cannot read the MOK list: %v", err)
+		return KeyUnknown, fmt.Errorf("cannot read the MOK list: %w", err)
 	}
 	if ok {
+		return KeyEnrolled, nil
+	}
+	pending, err := secureboot.MOKRequested(dir, der)
+	switch {
+	case err != nil:
+		return KeyUnknown, fmt.Errorf("cannot read the request for MokManager: %w", err)
+	case pending:
+		return KeyPending, nil
+	}
+	return KeyMissing, nil
+}
+
+// mokReport is the health finding about tier B's enrollment, empty when the
+// machine certificate is in shim's MOK list.
+func mokReport(efivarsDir, secureBootDir string) string {
+	st, err := MachineKey("B", efivarsDir, secureBootDir, true)
+	switch st {
+	case KeyEnrolled:
 		return ""
-	}
-	if pending, _ := secureboot.MOKRequested(dir, der); pending {
+	case KeyPending:
 		return "secure boot tier B: the machine certificate is not in the MOK list yet; a request is pending: confirm it in MokManager at the next boot"
+	case KeyMissing:
+		return "secure boot tier B: the machine certificate is not in shim's MOK list (MokListRT): with Secure Boot on, nothing vintner signed would start; vintner secureboot request writes a new request for MokManager"
 	}
-	return "secure boot tier B: the machine certificate is not in shim's MOK list (MokListRT): with Secure Boot on, nothing vintner signed would start; vintner secureboot request writes a new request for MokManager"
+	return fmt.Sprintf("secure boot tier B: %v", err)
 }
 
 // CheckHealth performs health checks for vintner bless (the health service):
@@ -641,7 +684,7 @@ func CheckHealth(m *manifest.Manifest, v *View, efivarsDir, secureBootDir string
 			}
 		}
 		if m.SecureBootTier == "B" {
-			if r := mokReport(dir, efivarsDir, secureBootDir); r != "" {
+			if r := mokReport(efivarsDir, secureBootDir); r != "" {
 				reports = append(reports, r)
 			}
 		}

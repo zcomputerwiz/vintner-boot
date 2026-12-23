@@ -92,3 +92,43 @@ func TestCheckHealthBootEntryFollowsTheTier(t *testing.T) {
 		t.Errorf("tier none with only an entry for shim: %q", r)
 	}
 }
+
+func TestMachineKey(t *testing.T) {
+	sb, ev := t.TempDir(), t.TempDir()
+	want := func(what, tier string, uefi bool, dir, w string) {
+		t.Helper()
+		got, err := MachineKey(tier, ev, dir, uefi)
+		if got != w || (err != nil) != (w == KeyUnknown) {
+			t.Errorf("%s: %q (%v), want %q", what, got, err, w)
+		}
+	}
+	want("no tier", "none", true, sb, "")
+	want("no certificate", "B", true, sb, KeyUnknown)
+	if _, err := secureboot.GenerateKey(sb, "11111111-2222-4333-8444-555555555555"); err != nil {
+		t.Fatal(err)
+	}
+	der, err := os.ReadFile(filepath.Join(sb, "cert.der"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want("BIOS", "B", false, sb, KeyUnknown)
+	want("nothing written", "B", true, sb, KeyMissing)
+	if err := secureboot.WriteMOKRequest(ev, der, "abc"); err != nil {
+		t.Fatal(err)
+	}
+	want("requested", "B", true, sb, KeyPending)
+	if err := efivar.Set(ev, "MokListRT", efivar.ShimLock, 6, secureboot.MOKSignatureList(der)); err != nil {
+		t.Fatal(err)
+	}
+	want("enrolled", "B", true, sb, KeyEnrolled)
+
+	// Tier A looks in db, not in shim's list.
+	if err := efivar.Set(ev, "db", efivar.ImageSecurityDatabase, 0x27, secureboot.MOKSignatureList([]byte("another certificate"))); err != nil {
+		t.Fatal(err)
+	}
+	want("not in db", "A", true, sb, KeyMissing)
+	if err := efivar.Set(ev, "db", efivar.ImageSecurityDatabase, 0x27, secureboot.MOKSignatureList(der)); err != nil {
+		t.Fatal(err)
+	}
+	want("in db", "A", true, sb, KeyEnrolled)
+}

@@ -120,6 +120,9 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 
 func printStatus(w io.Writer, r *status.Report) {
 	fmt.Fprintf(w, "firmware: %s (booted through %s), secure boot tier %s\n", r.Firmware, r.BootedFirmware, r.SecureBootTier)
+	if r.MachineKey != nil {
+		fmt.Fprintf(w, "machine key: %s\n", *r.MachineKey)
+	}
 	for _, g := range r.Generations {
 		tries := ""
 		if g.TriesLeft != nil {
