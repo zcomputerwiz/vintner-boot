@@ -32,6 +32,9 @@ import (
 	"github.com/zcomputerwiz/vintner-boot/src/internal/testpoint"
 )
 
+// Steps is how many steps Stage has when it prepares an update: signing, writing.
+const Steps = 2
+
 const (
 	// DefaultStateFile remembers the update between boots.
 	DefaultStateFile = "/var/lib/vintner/loader-update.json"
@@ -76,6 +79,7 @@ type Options struct {
 	Free          func(dir string) (uint64, error) // free bytes of the file system
 	MachineKey    func() (string, error)           // state.MachineKey; tests replace it
 	Log           io.Writer
+	Progress      func(step int) // called at the start of each of the Steps; can be nil
 }
 
 // file is a loader file: its name in \EFI\vintner and in the removable path, and
@@ -115,6 +119,9 @@ func (o *Options) fill() {
 	}
 	if o.MachineKey == nil {
 		o.MachineKey = func() (string, error) { return state.MachineKey(o.Tier, o.EFIVarDir, o.SecureBootDir, true) }
+	}
+	if o.Progress == nil {
+		o.Progress = func(int) {}
 	}
 	if o.Log == nil {
 		o.Log = io.Discard
@@ -320,6 +327,7 @@ func Stage(ctx context.Context, o Options) (msg string, changed bool, err error)
 	if err != nil {
 		return "", false, err
 	}
+	o.Progress(1)
 	content, err := o.content(ctx)
 	if err != nil {
 		return "", false, err
@@ -336,6 +344,7 @@ func Stage(ctx context.Context, o Options) (msg string, changed bool, err error)
 		return fmt.Sprintf("not now: the ESP has %d KiB free and the update needs %d KiB", free>>10, need>>10), false, nil
 	}
 
+	o.Progress(2)
 	st = &State{Update: id, Phase: Staged, Files: map[string]string{}}
 	for name, b := range content {
 		st.Files[name] = sum(b)

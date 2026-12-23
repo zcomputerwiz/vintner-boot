@@ -2,14 +2,17 @@
 
 `run.sh uefi | bios` updates the recovery images of an installed machine as [`docs/recovery-update.md`](../../docs/recovery-update.md) describes. On UEFI Secure Boot is on, with the machine key in `db` (tier A). The disk has both firmwares' files, so each run also replaces the other's.
 
-The newer package is the package under test with another version: a small archive after the initramfs replaces `/etc/vintner/version`. Shutdowns are normal ones, and every start of a recovery image is a real one that checks itself and records its version.
+The newer package is the package under test with another recovery version (`ci/lib/change-payloads.py`). Shutdowns are normal ones, and every start of a recovery image is a real one that checks itself and records its version.
 
 | Row | What must happen |
 |---|---|
 | 1 | Somebody asked for recovery at the next boot: the shutdown leaves the images alone. The service was started by the boot |
 | 2 | The installed recovery A starts |
+| 2a | On a battery at 7 % the update waits, and recovery A is byte for byte the same |
 | 3 | A reset in the middle of the update (UEFI: the new image is in place and not recorded; BIOS: slot A is missing); the backup is byte for byte the same |
 | 4 | The next shutdown finishes it, and the backup is still the same |
+| 4a | Another process sees `/run/vintner/update.json` during it, and sees it disappear ([`docs/shutdown-updates.md`](../../docs/shutdown-updates.md)) |
+| 4b | In the same start `vintner-core` was upgraded, from a version without the two units of the updates: they and `vintner-bless.service` are active (on BIOS without the loader's, which is for UEFI only), so row 4 needs no further restart |
 | 5 | The backup waits, because the new version has not started |
 | 6 | The new recovery A starts |
 | 7 | The next shutdown gives the backup the new version |

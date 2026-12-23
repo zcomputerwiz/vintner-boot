@@ -372,32 +372,10 @@ packages() { # same|new|hang
 	sudo rm -rf "$MNT/usr/lib/vintner/payloads"
 	sudo mkdir -p "$MNT/usr/lib/vintner"
 	sudo cp -r "$MNT/root/vp/usr/lib/vintner/payloads" "$MNT/usr/lib/vintner/"
-	sudo python3 - "$MNT/usr/lib/vintner/payloads" "$1" <<'EOF'
-import hashlib, re, struct, sys
-root, kind = sys.argv[1:]
-name = "uefi/systemd-bootx64.efi"
-data = bytearray(open(f"{root}/{name}", "rb").read())
-old, new = "systemd-boot ".encode("utf-16-le"), "update-two-- ".encode("utf-16-le")
-if kind != "same":
-    assert old in data
-    data = data.replace(old, new)
-if kind == "hang":  # the entry point becomes an endless loop
-    pe = struct.unpack_from("<I", data, 0x3C)[0]
-    entry = struct.unpack_from("<I", data, pe + 24 + 16)[0]
-    table = pe + 24 + struct.unpack_from("<H", data, pe + 20)[0]
-    for i in range(struct.unpack_from("<H", data, pe + 6)[0]):
-        size, va, raw_size, raw = struct.unpack_from("<IIII", data, table + 40 * i + 8)
-        if va <= entry < va + size:
-            data[raw + entry - va:raw + entry - va + 2] = b"\xeb\xfe"
-            break
-    else:
-        sys.exit("no section holds the entry point")
-open(f"{root}/{name}", "wb").write(data)
-manifest = open(f"{root}/MANIFEST").read()
-manifest, n = re.subn(rf"(?m)^[0-9a-f]{{64}}(  (?:\./)?{re.escape(name)})$", hashlib.sha256(data).hexdigest() + r"\1", manifest)
-assert n == 1
-open(f"{root}/MANIFEST", "w").write(manifest)
-EOF
+	case $1 in
+		new) sudo python3 ci/lib/change-payloads.py "$MNT/usr/lib/vintner/payloads" loader ;;
+		hang) sudo python3 ci/lib/change-payloads.py "$MNT/usr/lib/vintner/payloads" loader-hang ;;
+	esac
 	unmount_all
 }
 # The guest's vintner resets the machine at a step of the update (ci/publish-interrupt), or no more.

@@ -12,7 +12,8 @@ import (
 // The service calls "stage --at-shutdown" whenever it is stopped: a package
 // removal or a restart of the unit must not prepare anything.
 func TestLoaderUpdateAtShutdownNeedsAShutdown(t *testing.T) {
-	defer func(f func() bool) { systemStopping = f }(systemStopping)
+	defer func(f func() bool, r string) { systemStopping, updateRoot = f, r }(systemStopping, updateRoot)
+	updateRoot = t.TempDir()
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "payloads"), 0o755) // not a valid payload: opening it fails
 	args := []string{"stage", "--at-shutdown", "--efivars", dir, "--boot-storage", dir, "--payload-dir", filepath.Join(dir, "payloads"), "--state-file", filepath.Join(dir, "s")}

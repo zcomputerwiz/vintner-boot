@@ -23,8 +23,8 @@ The packages get a version that grows with every commit, so `apt` offers a newer
 | `/etc/dkms/framework.conf.d/vintner-publish.conf`, `/usr/lib/vintner/dkms-post-transaction` | DKMS `post_transaction`: publish after `dkms install`, `remove`, `unbuild` and `uninstall` (WO-0010 5.3) |
 | `/usr/share/initramfs-tools/hooks/plymouth-vintner` | puts the Plymouth theme into the initramfs (a package ships hooks here, not in `/etc/initramfs-tools/hooks/`) |
 | `/usr/lib/systemd/system/vintner-bless.service` | blesses the boot after `boot-complete.target`; enabled for `basic.target`, not started by the postinst |
-| `/usr/lib/systemd/system/vintner-loader-update.service` | updates the boot loader on the ESP at shutdown, with one trial boot ([`loader-update.md`](loader-update.md)); enabled for `basic.target`, not started by the postinst |
-| `/usr/lib/systemd/system/vintner-recovery-update.service` | updates the recovery images on boot storage at shutdown ([`recovery-update.md`](recovery-update.md)); enabled for `basic.target`, not started by the postinst |
+| `/usr/lib/systemd/system/vintner-loader-update.service` | updates the boot loader on the ESP at shutdown, with one trial boot ([`loader-update.md`](loader-update.md)); enabled for `basic.target`, started by the postinst after a good boot |
+| `/usr/lib/systemd/system/vintner-recovery-update.service` | updates the recovery images on boot storage at shutdown ([`recovery-update.md`](recovery-update.md)); enabled for `basic.target`, started by the postinst after a good boot |
 | `/etc/systemd/system/systemd-bless-boot.service`, `.../systemd-boot-update.service` | symlinks to `/dev/null` (masks) |
 | `/etc/kernel/install.conf` | `layout=other` |
 | `/usr/share/plymouth/themes/vintner-bgrt/` | the theme |
@@ -93,3 +93,7 @@ Where the packages come from:
 - **Locally:** `ci/local/run-all.sh` runs `ci/package/build-debs.sh` once before the qemu rows and sets `VINTNER_DEBS`. A row run by hand builds them itself into `ci/out/vintner-debs` when they are missing or were built from another tree (`SOURCE_TREE`); that needs a Debian 13 host with the build dependencies, otherwise it stops and says so.
 
 Still by hand: `ci/integration/uefi-bless` and `ci/integration/bios-bless` (they do not use `vintner-base.sh`), and `/etc/plymouth/plymouthd.conf` in `ci/graphics`, which does not run `vintner install` (`ci/install` row I8 covers `--plymouth-theme`).
+
+## A package to test updates with
+
+`ci/package/test-update-deb.sh <vintner-platform.deb> <out dir> <kind>...` makes a newer `vintner-platform` from an existing one. The kinds are `loader` (systemd-boot that calls itself `update-two--`), `loader-hang` (one that never returns, for the fall-back) and `recovery` (a recovery image with the version `update-two`). It is for test machines only.

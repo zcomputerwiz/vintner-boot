@@ -7,7 +7,7 @@
 # backup gets the new version only after that. On UEFI with Secure Boot on (tier A),
 # so an image that is not signed right does not start. See README.md for the rows.
 #
-# Requires: what ci/lib/vintner-base.sh does, cpio, and for uefi the Secure Boot
+# Requires: what ci/lib/vintner-base.sh does, and for uefi the Secure Boot
 # build of the OVMF 4M firmware and virt-fw-vars.
 set -euo pipefail
 case "$#:${1:-}" in
@@ -67,29 +67,16 @@ root_umount() {
 }
 
 # The machine gets a newer vintner-platform: the same recovery image, whose version
-# file says "update-two". A second archive after the first replaces the file.
+# file says "update-two".
 root_mount
 P=$MNT/usr/lib/vintner/payloads
 sudo mkdir -p "$MNT/usr/lib/vintner"
-rm -rf "$OUT/platform" "$OUT/extra"
+rm -rf "$OUT/platform"
 dpkg-deb -x "$(compgen -G "${VINTNER_DEBS:-ci/out/vintner-debs}/vintner-platform_*.deb" | head -n 1)" "$OUT/platform"
 V1=$(cat "$OUT/platform/usr/lib/vintner/payloads/recovery/version")
 V2=update-two
-mkdir -p "$OUT/extra/etc/vintner"
-echo "$V2" | tee "$OUT/extra/etc/vintner/version" > "$OUT/platform/usr/lib/vintner/payloads/recovery/version"
-I=$OUT/platform/usr/lib/vintner/payloads/recovery/initrd.img
-truncate -s %4 "$I"
-(cd "$OUT/extra" && printf 'etc/vintner/version\n' | cpio -o -H newc --quiet) >> "$I"
-python3 - "$OUT/platform/usr/lib/vintner/payloads" <<'EOF'
-import hashlib, re, sys
-root = sys.argv[1]
-text = open(f"{root}/MANIFEST").read()
-for name in ("recovery/version", "recovery/initrd.img"):
-    h = hashlib.sha256(open(f"{root}/{name}", "rb").read()).hexdigest()
-    text, n = re.subn(rf"(?m)^[0-9a-f]{{64}}(  (?:\./)?{re.escape(name)})$", h + r"\1", text)
-    assert n == 1, name
-open(f"{root}/MANIFEST", "w").write(text)
-EOF
+python3 ci/lib/change-payloads.py "$OUT/platform/usr/lib/vintner/payloads" recovery
+sudo cp "$(compgen -G "${VINTNER_DEBS:-ci/out/vintner-debs}/vintner-core_*.deb" | head -n 1)" "$MNT/root/core.deb"
 sudo cp -r "$OUT/platform/usr/lib/vintner/payloads" "$P"
 sudo cp "$OUT/vintner-testpoints" "$MNT/usr/local/sbin/vintner-testpoints"
 sudo touch "$MNT/etc/cloud/cloud-init.disabled"
@@ -105,10 +92,38 @@ if [ -e /root/ask ]; then
 	rm /root/ask
 	/usr/sbin/vintner next-boot recovery
 fi
+if [ -e /root/low ]; then # a battery at 7 %, where the kernel shows the real ones
+	mount -t tmpfs tmpfs /sys/class/power_supply
+	mkdir /sys/class/power_supply/BAT0
+	cd /sys/class/power_supply/BAT0 && echo Battery > type && echo Discharging > status && echo 7 > capacity
+	cd /
+	echo "BATTERY: $(cat /sys/class/power_supply/BAT0/capacity)"
+fi
+if [ -e /root/upgrade ]; then # vintner-core is upgraded from a version without the two units
+	systemctl stop vintner-loader-update.service vintner-recovery-update.service
+	dpkg -i /root/core.deb
+	echo "AFTER-UPGRADE: $(systemctl is-active vintner-bless.service vintner-loader-update.service vintner-recovery-update.service | paste -sd ' ')"
+fi
+if [ -e /root/watch ]; then # what a shutdown screen can see
+	systemd-run --quiet --unit=watch -p DefaultDependencies=no -p StandardOutput=tty -p TTYPath=/dev/ttyS0 /usr/local/bin/watch-update
+fi
 sync
 echo "=== REPORT-END"
 systemctl poweroff --no-block
 EOF
+sudo tee "$MNT/usr/local/bin/watch-update" >/dev/null <<'EOF'
+#!/bin/bash
+last=
+while :; do
+	now=$(cat /run/vintner/update.json 2>/dev/null)
+	[ "$now" = "$last" ] || echo "SCREEN: ${now:-gone}"
+	last=$now
+	sleep 0.01
+done
+EOF
+sudo chmod 0755 "$MNT/usr/local/bin/watch-update"
+# A login prompt that starts on the console cuts off everyone who writes to it.
+sudo ln -sf /dev/null "$MNT/etc/systemd/system/serial-getty@ttyS0.service"
 sudo sed -i 's/^After=.*/& vintner-recovery-update.service/' "$MNT/etc/systemd/system/vintner-lifecycle-report.service"
 root_umount
 
@@ -132,10 +147,10 @@ boot() { # one start of the machine, until it switches itself off or resets
 prepare() { # [ask] [cut]: what the next start of the system does
 	local d=$MNT/etc/systemd/system/vintner-recovery-update.service.d w
 	root_mount
-	sudo rm -rf "$d"
+	sudo rm -rf "$d" "$MNT/root/low" "$MNT/root/watch" "$MNT/root/upgrade"
 	for w; do
 		case $w in
-			ask) sudo touch "$MNT/root/ask" ;;
+			ask | low | watch | upgrade) sudo touch "$MNT/root/$w" ;;
 			cut)
 				sudo mkdir -p "$d"
 				printf '[Service]\nEnvironment=VINTNER_TEST_INTERRUPT=%s\nExecStop=\nExecStop=/usr/local/sbin/vintner-testpoints recovery-update stage --at-shutdown\n' "$CUT" |
@@ -178,16 +193,26 @@ check 2-installed-recovery-starts "recovery A, version $V1" recovery_ran a "$V1"
 
 # 2. The update, cut by a reset at its most delicate step, and finished later.
 B_BEFORE=$(slot_sum b)
+A_BEFORE=$(slot_sum a)
+prepare low
+boot
+r2a() { os_booted && grep -aqx 'BATTERY: 7' "$LOG" && says "not now: the battery is nearly empty (7%)" && [ "$(slot_sum a)" = "$A_BEFORE" ]; }
+check 2a-waits-on-low-battery "$(line)" r2a
 CUT=recovery-swapped
 [ "$FIRMWARE" = uefi ] || CUT=recovery-bios-away
 prepare cut
 boot
 r3() { os_booted && grep -aq "vintner-testpoint: $CUT" "$OUT/$N.dbg" "$LOG" && [ "$(slot_sum b)" = "$B_BEFORE" ]; }
 check 3-power-cut "reset at $CUT; the backup is untouched" r3
-prepare
+prepare watch upgrade
 boot
 r4() { os_booted && says "recovery image a is now $V2 (it was $V1)" && [ "$(slot_sum b)" = "$B_BEFORE" ]; }
 check 4-update-finished "$(line)" r4
+ACTIVE="active active active"
+[ "$FIRMWARE" = uefi ] || ACTIVE="active inactive active" # no ESP, no loader update
+check 4b-active-after-upgrade "$(grep -a '^AFTER-UPGRADE: ' "$LOG")" grep -aqx "AFTER-UPGRADE: $ACTIVE" "$LOG"
+r4a() { grep -aq 'SCREEN: {"format":1,"update":"recovery","step":[123],"steps":3}' "$LOG" && [ "$(grep -a 'SCREEN: ' "$LOG" | tail -n 1)" = "SCREEN: gone" ]; }
+check 4a-progress-is-visible "$(grep -a 'SCREEN: ' "$LOG" | tr '\n' ' ')" r4a
 
 # 3. The backup waits until the new version has started.
 prepare ask

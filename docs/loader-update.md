@@ -14,7 +14,7 @@ Any boot that takes the trial's turn without going through it counts as a failur
 
 A start that does not reach `multi-user.target`, such as a product's Safe Mode, decides the trial like any other: the service belongs to `basic.target`. A start that does not reach `basic.target`, such as the rescue or emergency shell, leaves the trial unconfirmed.
 
-After `vintner-core` itself is updated from a version without this service, the service starts with the next boot, so the first shutdown that can prepare an update is the one after it.
+Upgrading `vintner-core` leaves the service running, and starts it when it is new, so the next shutdown already does the work. Versions before this one stopped it at every upgrade, and the update came one restart later.
 
 **Power cuts.** Before the trial has booted well, `BootOrder` leads to the old files, which are untouched. While they are replaced, `BootNext` leads to the new ones, each file is replaced by a rename, and both sets are known to start. The next healthy boot finishes what was interrupted. The unit tests cut the power after every step; `ci/shared-esp` does it once for real.
 
@@ -26,6 +26,7 @@ After `vintner-core` itself is updated from a version without this service, the 
 
 It says why, and tries again at the next shutdown:
 
+- the battery is nearly empty, a UPS shuts the machine down, or the product asks for no update ([`shutdown-updates.md`](shutdown-updates.md));
 - the machine key is not enrolled (`machine_key` in [`status.md`](status.md));
 - the firmware has no boot entry for vintner, so there is nothing to fall back to (`vintner boot-entry` creates it);
 - `BootNext` is set already, for example by a product that restarts into another system;

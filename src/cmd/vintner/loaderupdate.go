@@ -64,7 +64,7 @@ func runLoaderUpdate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "vintner loader-update %s: %v\n", sub, err)
 		return 1
 	}
-	if atShutdown != nil && *atShutdown && !systemStopping() {
+	if atShutdown != nil && *atShutdown && notAtThisShutdown("loader-update", stdout) {
 		return 0
 	}
 	if _, err := os.Stat(*payloads); atShutdown != nil && *atShutdown && os.IsNotExist(err) {
@@ -129,7 +129,10 @@ func runLoaderUpdate(args []string, stdout, stderr io.Writer) int {
 	var msg string
 	switch sub {
 	case "stage":
+		step, end := updateProgress("loader", loaderupdate.Steps)
+		o.Progress = step
 		msg, _, err = loaderupdate.Stage(context.Background(), o)
+		msg += end()
 	case "confirm":
 		msg, err = loaderupdate.Confirm(o)
 	case "status":
