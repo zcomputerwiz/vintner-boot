@@ -3,6 +3,7 @@
 package install
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,30 +15,73 @@ import (
 // with that system's /boot/grub: "search.fs_uuid <uuid> root ...".
 var grubSearchRe = regexp.MustCompile(`(?m)^\s*search\.fs_uuid\s+(\S+)`)
 
-// otherDebian says whether \EFI\debian on the ESP belongs to a Debian other than the
-// target: every Debian uses that directory name. It returns the UUID of the filesystem
-// its grub.cfg names when that is neither the target's root nor a filesystem in the
-// target's fstab (a separate /boot). It returns "" when the directory is the target's,
-// is absent, or does not say whose it is; then it is the stock loader to replace.
+// otherDebian says whether \EFI\debian on the ESP is, or may be, the start files of a
+// Debian other than the target: every Debian uses that directory name. It returns why,
+// in words, or "" when the directory is absent or is the target's, which is then the
+// stock loader to replace. Only these prove that it is the target's:
+//
+//   - its grub.cfg names the target's root or a filesystem in the target's fstab (a
+//     separate /boot). grub-install writes that file beside the signed GRUB;
+//   - without one that names a filesystem, one of its images is the target's own
+//     /boot/grub/x86_64-efi/core.efi. grub-install keeps that copy of an unsigned GRUB,
+//     which has the path to its configuration built in, by partition number.
+//
+// In doubt the directory is somebody else's: a system that does not start any more is
+// worse than a directory too many.
 func otherDebian(espDir, target, rootFSUUID string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(espDir, "EFI", "debian", "grub.cfg"))
+	dir := filepath.Join(espDir, "EFI", "debian")
+	files, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	m := grubSearchRe.FindSubmatch(b)
-	if m == nil {
-		return "", nil
+	cfg, err := os.ReadFile(filepath.Join(dir, "grub.cfg"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
-	id := strings.Trim(string(m[1]), `"'`)
+	if m := grubSearchRe.FindSubmatch(cfg); m != nil {
+		id := strings.Trim(string(m[1]), `"'`)
+		own, err := targetHasFS(target, rootFSUUID, id)
+		if err != nil || own {
+			return "", err
+		}
+		return "it belongs to another Debian (its grub.cfg names filesystem " + id + ")", nil
+	}
+	for _, f := range files {
+		if !f.Type().IsRegular() || !strings.EqualFold(filepath.Ext(f.Name()), ".efi") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		if err != nil {
+			return "", err
+		}
+		if own, err := isTargetsCoreEFI(target, b); err != nil || own {
+			return "", err
+		}
+	}
+	return "it may belong to another Debian (nothing in it shows that it is this system's)", nil
+}
+
+// isTargetsCoreEFI says whether a loader is the unsigned GRUB that the target's own
+// grub-install made, which keeps a copy in /boot/grub.
+func isTargetsCoreEFI(target string, loader []byte) (bool, error) {
+	core, err := os.ReadFile(filepath.Join(target, "boot", "grub", "x86_64-efi", "core.efi"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil && len(core) > 0 && bytes.Equal(core, loader), err
+}
+
+// targetHasFS says whether the filesystem is the target's root or in its fstab.
+func targetHasFS(target, rootFSUUID, id string) (bool, error) {
 	if strings.EqualFold(id, rootFSUUID) {
-		return "", nil
+		return true, nil
 	}
 	fstab, err := os.ReadFile(filepath.Join(target, "etc", "fstab"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return false, err
 	}
 	for _, line := range strings.Split(string(fstab), "\n") {
 		f := strings.Fields(line)
@@ -46,10 +90,10 @@ func otherDebian(espDir, target, rootFSUUID string) (string, error) {
 		}
 		spec := strings.ReplaceAll(f[0], `"`, "")
 		if strings.EqualFold(spec, "UUID="+id) || strings.EqualFold(spec, "/dev/disk/by-uuid/"+id) {
-			return "", nil
+			return true, nil
 		}
 	}
-	return id, nil
+	return false, nil
 }
 
 // withoutESP wraps a command so that it sees an empty /boot/efi in the target, in a mount

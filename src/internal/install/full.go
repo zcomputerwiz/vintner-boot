@@ -334,8 +334,8 @@ func Cmdline(rootFSUUID, bootStoragePartUUID, product string) (string, error) {
 // because the removal script of shim-signed runs grub-install on an
 // EFI-booted system while it exists, then the stock loader packages that are
 // installed, with --allow-remove-essential (grub-efi-amd64-signed is
-// Protected: yes). It returns what it did. \EFI\debian stays when it belongs to
-// another Debian (otherDebian), and the packages are then removed out of sight of
+// Protected: yes). It returns what it did. \EFI\debian stays when it is or may
+// be another Debian's (otherDebian), and the packages are then removed out of sight of
 // the ESP. rootFSUUID is the target's root filesystem.
 func RemoveStock(ctx context.Context, r Runner, target, espDir, rootFSUUID string) ([]string, error) {
 	var removed []string
@@ -347,7 +347,7 @@ func RemoveStock(ctx context.Context, r Runner, target, espDir, rootFSUUID strin
 		}
 	}
 	if other != "" {
-		removed = append(removed, "left EFI/debian on the ESP alone: it belongs to another Debian (its grub.cfg names filesystem "+other+")")
+		removed = append(removed, "left EFI/debian on the ESP alone: "+other)
 	} else if espDir != "" {
 		ents, err := os.ReadDir(filepath.Join(espDir, "EFI"))
 		if err == nil {

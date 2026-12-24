@@ -231,7 +231,9 @@ if [ -s /root/steps ]; then
 	echo "STOCK: root=$(findmnt -no UUID /) sb=$(sb) entry=$(efibootmgr | sed -n "s/^Boot$current\*\? \([^\t]*\)\t.*/\1/p")"
 elif grep -q shared_esp=install /proc/cmdline; then
 	step=install
-	entry "debian" '\EFI\debian\shimx64.efi'
+	debian=shimx64.efi
+	[ -e /boot/efi/EFI/debian/$debian ] || debian=grubx64.efi
+	entry "debian" "\\EFI\\debian\\$debian"
 	entry "Windows Boot Manager" '\EFI\Microsoft\Boot\bootmgfw.efi'
 fi
 if [ "$step" = entries ]; then
@@ -567,12 +569,11 @@ for S in "${SCENARIOS[@]}"; do
 	fi
 	mcopy -i "$E" "$WINDOWS_EFI" ::/EFI/Microsoft/Boot/bootmgfw.efi
 	mcopy -i "$E" "$WINDOWS_EFI" ::/EFI/BOOT/BOOTX64.EFI # Windows Setup puts a copy there
-	mcopy -s -i "$E" "$OUT/stock/debian" ::/EFI/
-	if [ "$S" = other ]; then
-		mcopy -o -i "$E" "$OUT/debian.efi" ::/EFI/debian/shimx64.efi
-		# shellcheck disable=SC2016 # $prefix is GRUB's
-		printf 'search.fs_uuid 11111111-2222-4333-8444-555555555555 root \nset prefix=($root)'"'/boot/grub'"'\nconfigfile $prefix/grub.cfg\n' \
-			| mcopy -o -i "$E" - ::/EFI/debian/grub.cfg
+	if [ "$S" = other ]; then # as an unsigned GRUB: grub-install writes no grub.cfg and no shim then
+		mmd -i "$E" ::/EFI/debian
+		mcopy -i "$E" "$OUT/debian.efi" ::/EFI/debian/grubx64.efi
+	else
+		mcopy -s -i "$E" "$OUT/stock/debian" ::/EFI/
 	fi
 	[ "$S" != secure-boot ] || mcopy -o -i "$E" "$OUT/other-grub.cfg" ::/EFI/debian/grub.cfg
 	others > "$OUT/$S-before.txt"

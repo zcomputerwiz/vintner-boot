@@ -263,8 +263,8 @@ func TestResumeTierBWritesTheRequestAndChecksTheLoader(t *testing.T) {
 func TestInstallTierBRemovesShimFallbackFromTheRemovablePath(t *testing.T) {
 	e, _, f, _ := tierBEnv(t)
 	os.MkdirAll(filepath.Join(e.esp, "EFI/BOOT"), 0o755)
-	os.MkdirAll(filepath.Join(e.esp, "EFI/debian"), 0o755)
-	os.WriteFile(filepath.Join(e.esp, "EFI/BOOT/BOOTX64.EFI"), []byte("debian shim"), 0o644)
+	debianLoader(t, e.esp, rootFS)
+	os.WriteFile(filepath.Join(e.esp, "EFI/BOOT/BOOTX64.EFI"), []byte("shim"), 0o644) // as in EFI/debian
 	os.WriteFile(filepath.Join(e.esp, "EFI/BOOT/fbx64.efi"), []byte("fallback"), 0o644)
 	if _, err := Install(context.Background(), f); err != nil {
 		t.Fatal(err)

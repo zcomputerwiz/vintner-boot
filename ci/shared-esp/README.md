@@ -7,8 +7,8 @@ The installer runs inside a Debian 13 guest that OVMF started, so it writes real
 | Scenario | `\EFI\debian` is |
 |---|---|
 | `own` | the stock loader of the system that is converted |
-| `other` | another Debian's: its `grub.cfg` names a filesystem that the converted system does not have. The converted system has `shim-signed` installed, whose removal script runs `grub-install` when it finds `\EFI\debian` |
-| `secure-boot` | a real second Debian's, on its own partition, with Debian's own signed shim and GRUB. Secure Boot is on from the start with Microsoft's certificates in `db`, as on a PC as sold; vintner is installed with `--secure-boot B` and the machine key is loaded in MokManager |
+| `other` | another Debian's with an unsigned GRUB: only `grubx64.efi`, no `grub.cfg` that says whose it is. The converted system has `shim-signed` installed, whose removal script runs `grub-install` when it finds `\EFI\debian` |
+| `secure-boot` | a real second Debian's, on its own partition, with Debian's own signed shim and GRUB; its `grub.cfg` names a filesystem that the converted system does not have. Secure Boot is on from the start with Microsoft's certificates in `db`, as on a PC as sold; vintner is installed with `--secure-boot B` and the machine key is loaded in MokManager |
 | `confirm-first` | the stock loader of the system that is converted, as in `own`: Debian's own signed shim and GRUB, which start the machine until vintner is installed. Secure Boot is on from the start. The machine key is confirmed first, and `vintner install --secure-boot B` runs after that ([`docs/secure-boot.md`](../../docs/secure-boot.md) §8.4) |
 
 | Row | Pass when |

@@ -152,13 +152,18 @@ done
 sudo cp "$CORE_DEB" "$MNT/root/vintner-core.deb"
 sudo cp "$PLATFORM_DEB" "$MNT/root/vintner-platform.deb"
 
-# A stock Debian loader, as an installer finds it: grub-pc and Debian's directory on the ESP.
-echo "=== installing a stock loader (grub-pc) ==="
+# A stock Debian loader, as an installer finds it: grub-pc, and Debian's unsigned GRUB on the
+# ESP. That one has no grub.cfg there; vintner knows it by the copy in /boot/grub.
+echo "=== installing a stock loader (grub-pc and an unsigned GRUB for UEFI) ==="
 sudo chroot "$MNT" sh -c 'echo "grub-pc grub-pc/install_devices_empty boolean true" | debconf-set-selections'
-sudo chroot "$MNT" env DEBIAN_FRONTEND=noninteractive LC_ALL=C apt-get install -y --no-install-recommends grub-pc > "$OUT/grub-pc.log" 2>&1 \
+sudo chroot "$MNT" env DEBIAN_FRONTEND=noninteractive LC_ALL=C apt-get install -y --no-install-recommends grub-pc grub-efi-amd64-bin > "$OUT/grub-pc.log" 2>&1 \
 	|| { tail -n 30 "$OUT/grub-pc.log" >&2; exit 1; }
-sudo mkdir -p "$MNT/boot/efi/EFI/debian"
-echo "stock shim" | sudo tee "$MNT/boot/efi/EFI/debian/shimx64.efi" >/dev/null
+# grub-install finds the disk through /sys, which the chroot does not have otherwise.
+# shellcheck disable=SC2016 # the inner shell expands $1
+sudo unshare --mount sh -c 'mount -t sysfs -o ro sysfs "$1/sys" && exec chroot "$1" grub-install --target=x86_64-efi \
+	--efi-directory=/boot/efi --bootloader-id=debian --no-nvram --force-extra-removable --no-uefi-secure-boot' sh "$MNT" >> "$OUT/grub-pc.log" 2>&1 || { tail -n 30 "$OUT/grub-pc.log" >&2; exit 1; }
+sudo ls "$MNT/boot/efi/EFI/debian/grubx64.efi" "$MNT/boot/efi/EFI/BOOT/BOOTX64.EFI"
+[ -z "$(sudo find "$MNT/boot/efi" -name grub.cfg)" ]
 
 # vintner-platform conflicts with the stock loaders, so it cannot be installed beside
 # grub-pc: the installer takes the payloads out of the package without installing it
