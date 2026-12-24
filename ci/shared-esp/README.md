@@ -8,7 +8,7 @@ The installer runs inside a Debian 13 guest that OVMF started, so it writes real
 |---|---|
 | `own` | the stock loader of the system that is converted |
 | `other` | another Debian's: its `grub.cfg` names a filesystem that the converted system does not have. The converted system has `shim-signed` installed, whose removal script runs `grub-install` when it finds `\EFI\debian` |
-| `secure-boot` | a real second Debian's, on its own partition, with Debian's own signed shim and GRUB. Secure Boot is on from the start with Microsoft's certificates in `db`, as on a PC as sold; vintner is installed with `--secure-boot B` and the machine key is confirmed in MokManager |
+| `secure-boot` | a real second Debian's, on its own partition, with Debian's own signed shim and GRUB. Secure Boot is on from the start with Microsoft's certificates in `db`, as on a PC as sold; vintner is installed with `--secure-boot B` and the machine key is loaded in MokManager |
 | `confirm-first` | the stock loader of the system that is converted, as in `own`: Debian's own signed shim and GRUB, which start the machine until vintner is installed. Secure Boot is on from the start. The machine key is confirmed first, and `vintner install --secure-boot B` runs after that ([`docs/secure-boot.md`](../../docs/secure-boot.md) §8.4) |
 
 | Row | Pass when |
@@ -27,7 +27,7 @@ The installer runs inside a Debian 13 guest that OVMF started, so it writes real
 | 3 | the converted system's stock loader packages are purged |
 | 4 | every file that is not vintner's has the same hash as before (`own`: except `\EFI\debian`, which is gone) |
 | 4a | `secure-boot` only: `vintner status` says the machine key is `pending`; in rows 5 and 7 it says `enrolled` |
-| 4b | `secure-boot` only: after MokManager, the machine certificate is in shim's list |
+| 4b | `secure-boot` only: the machine is switched off at MokManager's menu, which loses the request. The person then loads the certificate from the ESP, as vintner's printed steps say, and it is in shim's list. (`confirm-first` and [`ci/secure-boot-b`](../secure-boot-b/README.md) type the password) |
 | 4c | `confirm-first` only: the installation kept the key that was confirmed, wrote no request, and `vintner status` says `enrolled` |
 | 5 | the next start boots generation 1, and it is blessed `GOOD`; `secure-boot`: with Secure Boot on and no health report about it |
 | 6 | Windows' boot entry starts Windows' loader |

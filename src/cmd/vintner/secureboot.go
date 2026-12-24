@@ -199,16 +199,22 @@ func printMOKRequest(w io.Writer, password string, fromFile, installed bool) {
 	if fromFile {
 		pw = "the one in the password file"
 	}
-	const fromDisk = `choose "Enroll key from disk" in MokManager and the file EFI/vintner/machine-cert.cer on the ESP`
-	lost := fromDisk
+	// ci/shared-esp, secure-boot 4b. Boot storage is in the list of disks too, and has
+	// folders with the same names.
+	const fromDisk = `the next start shows "Security Violation":
+  1. press Enter, then any key within 10 seconds
+  2. choose "Enroll key from disk", then the EFI partition, EFI/, vintner/ and machine-cert.cer
+     (no vintner/ in EFI/: that was another partition; ESC goes back)
+  3. choose "Continue", "Yes" and "Reboot"; no password is asked for`
+	lost := "If that happens, " + fromDisk
 	if !installed {
-		lost = "run this command again; if vintner is installed and does not start, " + fromDisk
+		lost = "If that happens, run this command again. If vintner is installed already, " + fromDisk
 	}
 	fmt.Fprintf(w, `Secure Boot tier B: a request for MokManager is written. At the next boot shim starts MokManager, which shows its menu and waits for a person at the console:
   1. choose "Enroll MOK", then "Continue" and "Yes"
   2. type the one-time password: %s
   3. choose "Reboot"
 Until then nothing vintner signed starts with Secure Boot on.
-Do not switch the machine off at that menu, and do not choose "Continue boot": the request is gone then. If that happens, %s.
+Do not switch the machine off at that menu, and do not choose "Continue boot": the request is gone then. %s
 `, pw, lost)
 }

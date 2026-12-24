@@ -114,7 +114,7 @@ func TestTheRequestTextSaysWhatToDoWhenItIsLost(t *testing.T) {
 		}
 		return b.String()
 	}
-	if s := text(true); strings.Contains(s, "run this command again") || !strings.Contains(s, "machine-cert.cer") {
+	if s := text(true); strings.Contains(s, "run this command again") || !strings.Contains(s, "machine-cert.cer") || !strings.Contains(s, "any key within 10 seconds") {
 		t.Errorf("after vintner install: %q", s)
 	}
 	if s := text(false); !strings.Contains(s, "If that happens, run this command again") {
