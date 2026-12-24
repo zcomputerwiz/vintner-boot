@@ -982,25 +982,47 @@ func checkWritable(dir string) error {
 	return os.Remove(name)
 }
 
-// removableOverwritable says whether EFI/BOOT/BOOTX64.EFI may be replaced: it is
-// absent, it already is vintner's loader, or it is the copy that the target's own
-// grub-install made: the same as a file in the target's \EFI\debian (its shim) or as
-// the target's core.efi (an unsigned GRUB). The caller has asked otherDebian first, so
-// a \EFI\debian here is the target's. Any other loader is left alone.
+// removableOverwritable says whether EFI/BOOT/BOOTX64.EFI, and what tier B puts beside
+// it, may be replaced: it is absent, it already is vintner's loader, or it is proven to
+// be the target's own Debian loader. Any other loader is left alone.
+//
+// Debian's signed shim and GRUB are the same files in every Debian, and vintner's shim is
+// that one too. So BOOTX64.EFI alone says nothing in tier B, and a copy of the files in
+// the target's \EFI\debian is a proof only without a grub.cfg, which names the system.
+// The caller has asked otherDebian first: a \EFI\debian here is the target's.
 func (d *deployer) removableOverwritable() (bool, error) {
-	cur, err := os.ReadFile(filepath.Join(d.ESPDir, "EFI", "BOOT", "BOOTX64.EFI"))
+	dir := filepath.Join(d.ESPDir, "EFI", "BOOT")
+	cur, err := os.ReadFile(filepath.Join(dir, "BOOTX64.EFI"))
 	if errors.Is(err, os.ErrNotExist) {
 		return true, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if sum(cur) == d.espWant(d.removableFiles()[0].payload) {
+	second, err := os.ReadFile(filepath.Join(dir, "grubx64.efi")) // what a shim starts
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	hasSecond := err == nil
+	if sum(cur) == d.espWant(d.removableFiles()[0].payload) &&
+		(d.tier() != "B" || !hasSecond || sum(second) == d.espWant(payload.SystemdBoot)) {
 		return true, nil
 	}
-	if same, err := isTargetsCoreEFI(d.TargetDir, cur); err != nil || same {
-		return same, err
+	if own, err := isTargetsCoreEFI(d.TargetDir, cur); err != nil || own {
+		return own, err
 	}
+	if id, own, err := grubCfgNames(dir, d.TargetDir, d.Layout.RootUUID); err != nil || id != "" {
+		return own, err
+	}
+	own, err := d.inOwnDebianDir(cur)
+	if err != nil || !own || !hasSecond {
+		return own, err
+	}
+	return d.inOwnDebianDir(second)
+}
+
+// inOwnDebianDir says whether \EFI\debian holds a file with this content.
+func (d *deployer) inOwnDebianDir(content []byte) (bool, error) {
 	dir := filepath.Join(d.ESPDir, "EFI", "debian")
 	files, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -1014,7 +1036,7 @@ func (d *deployer) removableOverwritable() (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if bytes.Equal(b, cur) {
+		if bytes.Equal(b, content) {
 			return true, nil
 		}
 	}
