@@ -53,3 +53,28 @@ func TestWrite(t *testing.T) {
 		t.Error("a missing directory was accepted")
 	}
 }
+
+func TestRemoveLeftoversTakesOnlyItsOwnTemporaryFiles(t *testing.T) {
+	dir := t.TempDir()
+	keep := []string{"a.efi", ".a.efi", ".a.efi-", ".a.efi-old", ".b.efi-123", "a.efi-123"}
+	for _, n := range append([]string{".a.efi-123", ".a.efi-9"}, keep...) {
+		if err := os.WriteFile(filepath.Join(dir, n), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RemoveLeftovers(filepath.Join(dir, "a.efi")); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != len(keep) {
+		t.Errorf("left: %v, want %v", entries, keep)
+	}
+	for _, n := range keep {
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			t.Error(err)
+		}
+	}
+}

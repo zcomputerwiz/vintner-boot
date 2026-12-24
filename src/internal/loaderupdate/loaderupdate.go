@@ -539,6 +539,10 @@ func (o *Options) copyNext(st *State, name, rel string) error {
 	if err != nil {
 		return err
 	}
+	// The ESP is small, and nothing else would remove what an earlier power cut left.
+	if err := atomicfile.RemoveLeftovers(o.esp(rel)); err != nil {
+		return err
+	}
 	if err := atomicfile.Write(o.esp(rel), b, 0o644); err != nil {
 		return err
 	}

@@ -7,15 +7,37 @@ package atomicfile
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/zcomputerwiz/vintner-boot/src/internal/bls"
 )
+
+func tempPrefix(path string) string { return "." + filepath.Base(path) + "-" }
+
+// RemoveLeftovers removes the temporary files that a power cut during Write(path)
+// left next to it. The caller makes sure that no other Write(path) is running.
+func RemoveLeftovers(path string) error {
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		number, ok := strings.CutPrefix(e.Name(), tempPrefix(path))
+		if !ok || number == "" || strings.Trim(number, "0123456789") != "" || !e.Type().IsRegular() {
+			continue
+		}
+		if err := os.Remove(filepath.Join(filepath.Dir(path), e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // Write replaces path with data: a temporary file in the same directory (the
 // same file system, so the rename is one), synced, then renamed over path and the rename made durable
 // (bls.RenameSync). The directory must exist.
 func Write(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), tempPrefix(path)+"*")
 	if err != nil {
 		return err
 	}

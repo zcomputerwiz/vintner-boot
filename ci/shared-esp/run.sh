@@ -483,7 +483,32 @@ own_entry() { # name: started by vintner's own boot entry, and there is no other
 }
 was_safe_mode() { ! grep -aq "Reached target multi-user.target" "$OUT/$S-$1.log.txt"; }
 started_in_safe_mode() { ! was_safe_mode update1 && ran_vintner update3 && was_safe_mode update3; } # update1: an ordinary start
-update_finished() { ran_vintner update3 && says update3 "works and is in place"; }
+update_finished() { ran_vintner update3 && says update3 "works and is in place" && [ -z "$(half_written)" ]; }
+# Vintner's temporary files on the ESP. mdir also works while the machine runs.
+half_written() { mdir -/ -b -i "$DISK@@$ESP_OFF" ::/EFI 2>/dev/null | grep -E '/\.[^/]*-[0-9]+$' | grep -v /next/ || true; }
+# The power goes while a file is being written to the ESP: the disk is slowed down, and the
+# machine killed as soon as the temporary file is there. It is stopped first, so that the
+# file cannot get its real name in between.
+boot_until_half_written() { # name
+	local log=$OUT/$S-$1.log pid i
+	machine
+	QEMU[-1]+=,throttling.iops-write=${WRITE_IOPS:-40}
+	"${QEMU[@]}" -serial "file:$log" &
+	pid=$!
+	HALF=
+	for ((i = 0; i < 3000 && ${#HALF} == 0; i++)); do
+		kill -0 "$pid" 2>/dev/null || break
+		HALF=$(half_written)
+		if [ -n "$HALF" ]; then
+			kill -STOP "$pid"
+			HALF=$(half_written)
+			[ -n "$HALF" ] || kill -CONT "$pid"
+		fi
+		sleep 0.05
+	done
+	kill -9 "$pid" 2>/dev/null || true
+	wait "$pid" 2>/dev/null || true
+}
 new_loader_stays() { ran_vintner update4 && own_entry update4 && [[ "$(get update4 LOADER)" == update-two--* ]] && says update4 "the next boot tries it once"; }
 trial_hangs() { # the firmware started the trial's entry, and no kernel followed
 	grep -aq 'BdsDxe: starting .*(update)' "$OUT/$S-update5.log.txt" && ! grep -aq "Linux version" "$OUT/$S-update5.log.txt"
@@ -493,12 +518,13 @@ bad_loader_given_up() {
 		says update6 "did not start this machine" && says update6 "not tried again"
 }
 no_trial_left() { ! mdir -b -i "$DISK@@$ESP_OFF" ::/EFI/vintner/next >/dev/null 2>&1; }
-# The files of the ESP that are not vintner's, with their hashes.
+# The files of the ESP that are not vintner's, with their hashes. FSCK0000.REC is what
+# Debian's own fsck.fat makes of clusters that a power cut left without a file.
 others() {
 	local d=$OUT/esp-read
 	rm -rf "$d" && mkdir "$d"
 	mcopy -s -n -Q -i "$DISK@@$ESP_OFF" ::/ "$d/" 2>/dev/null || true
-	(cd "$d" && find . -type f ! -ipath './EFI/vintner/*' ! -ipath './loader/*' -print0 | sort -z | xargs -0 -r sha256sum)
+	(cd "$d" && find . -type f ! -ipath './EFI/vintner/*' ! -ipath './loader/*' ! -name 'FSCK*.REC' -print0 | sort -z | xargs -0 -r sha256sum)
 	rm -rf "$d"
 }
 # The packages whose scripts write to the ESP or the boot sector; grub-*-bin and grub-common stay.
@@ -679,6 +705,8 @@ for S in "${SCENARIOS[@]}"; do
 		boot update1
 		check "$S-11-update-prepared" "at shutdown, with a newer package; this boot: $(get update1 LOADER)" says update1 "the next boot tries it once"
 		[ "$S" != own ] || safe_mode on
+		boot_until_half_written update2a
+		check "$S-12a-power-cut-in-a-write" "the trial boot is switched off while it writes: $(echo "$HALF" | paste -sd' ')" [ -n "$HALF" ]
 		cut_power_at loader-copy
 		boot update2
 		check "$S-12-power-cut" "the trial boot is reset while it replaces the old loader" grep -aq "vintner-testpoint: loader-copy" "$OUT/$S-update2.log.txt"
