@@ -261,6 +261,7 @@ type deployer struct {
 	uefi, bios bool
 	bs         string // PARTUUID of boot storage
 	espUUID    string
+	oldLoader  map[string]string // sha256 to name of the files that \EFI\vintner had before stageESP
 	espFiles   map[string]string // path under the ESP to the payload file it must equal
 	bsFiles    map[string]string // path under boot storage to the sha256 it must have
 }
@@ -740,6 +741,9 @@ func (d *deployer) copyToESP(rel, payloadRel string) error {
 // stageESP writes vintner's own files. The firmware does not start them until
 // cutoverESP (or an NVRAM entry) points at them.
 func (d *deployer) stageESP(ctx context.Context) error {
+	if err := d.readOldLoader(); err != nil {
+		return d.fail("ESP", err)
+	}
 	if err := d.mkdir(d.ESPDir, "EFI/vintner", "loader"); err != nil {
 		return d.fail("ESP", err)
 	}
@@ -753,6 +757,29 @@ func (d *deployer) stageESP(ctx context.Context) error {
 	}
 	if err := d.copyToESP("loader/loader.conf", payload.LoaderConf); err != nil {
 		return d.fail("ESP", err)
+	}
+	return nil
+}
+
+// readOldLoader remembers what an earlier installation has in \EFI\vintner. Its copies in
+// the removable path are vintner's too, although they are not the files of this one:
+// they are signed with another machine key, or come from another version.
+func (d *deployer) readOldLoader() error {
+	d.oldLoader = map[string]string{}
+	dir := filepath.Join(d.ESPDir, "EFI", "vintner")
+	files, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, f := range files {
+		if !f.Type().IsRegular() {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		if err != nil {
+			return err
+		}
+		d.oldLoader[sum(b)] = strings.ToLower(f.Name())
 	}
 	return nil
 }
@@ -983,8 +1010,9 @@ func checkWritable(dir string) error {
 }
 
 // removableOverwritable says whether EFI/BOOT/BOOTX64.EFI, and what tier B puts beside
-// it, may be replaced: it is absent, it already is vintner's loader, or it is proven to
-// be the target's own Debian loader. Any other loader is left alone.
+// it, may be replaced: it is absent, it already is vintner's loader (this
+// installation's, or the one that \EFI\vintner had before), or it is proven to be the
+// target's own Debian loader. Any other loader is left alone.
 //
 // Debian's signed shim and GRUB are the same files in every Debian, and vintner's shim is
 // that one too. So BOOTX64.EFI alone says nothing in tier B, and a copy of the files in
@@ -1007,6 +1035,14 @@ func (d *deployer) removableOverwritable() (bool, error) {
 	if sum(cur) == d.espWant(d.removableFiles()[0].payload) &&
 		(d.tier() != "B" || !hasSecond || sum(second) == d.espWant(payload.SystemdBoot)) {
 		return true, nil
+	}
+	switch d.oldLoader[sum(cur)] {
+	case "systemd-bootx64.efi":
+		return true, nil
+	case "shimx64.efi": // Debian's, so what it starts decides
+		if !hasSecond || d.oldLoader[sum(second)] == "grubx64.efi" {
+			return true, nil
+		}
 	}
 	if own, err := isTargetsCoreEFI(d.TargetDir, cur); err != nil || own {
 		return own, err
