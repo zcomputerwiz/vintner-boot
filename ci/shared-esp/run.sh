@@ -419,6 +419,15 @@ key_kept() { # the install used the key that was confirmed, and asks for nothing
 	[ "$(get install CERT-AFTER)" = "$(get request CERT)" ] && [ "$(get install MOK-REQUEST)" = 0 ] &&
 		[ "$(get install KEY)" = '"machine_key":"enrolled"' ] && key_enrolled
 }
+# What vintner's printed steps say for a lost request. The first partition in the list is
+# boot storage, the second one the ESP.
+key_from_disk() {
+	machine
+	python3 ci/mok-chain/drive.py "$OUT/$S-mokmanager.log" 180 --step "Security Violation" "<CR>" --step "Press any key" " " \
+		--step "Enroll key from disk" "<DN><CR>" --step "BOOTSTORAGE" "<DN><CR>" --step "loader/" "<CR>" --step "vintner/" "<DN><DN><DN><DN><CR>" \
+		--step "machine-cert.cer" "<DN><CR>" --step "View key 0" "<DN><CR>" --step "Enroll the key(s)?" "<DN><CR>" --step "Reboot" "<CR>" \
+		-- "${QEMU[@]}" -serial stdio
+}
 key_enrolled() { # the machine certificate on the ESP is in shim's MokList
 	mcopy -o -n -i "$DISK@@$ESP_OFF" ::/EFI/vintner/machine-cert.cer "$OUT/$S-machine.cer"
 	virt-fw-vars -i "$OUT/$S-vars.fd" --output-json "$OUT/$S-vars.json" >/dev/null 2>&1
@@ -628,8 +637,12 @@ for S in "${SCENARIOS[@]}"; do
 	if [ "$S" = secure-boot ]; then
 		rc=0
 		check "$S-4a-key-pending" "vintner status after the install: $(get install KEY)" [ "$(get install KEY)" = '"machine_key":"pending"' ]
-		confirm_key || rc=$?
-		check "$S-4b-key-confirmed" "MokManager steps: exit $rc; the machine certificate is in shim's list" key_enrolled
+		# The person switches the machine off at MokManager's menu, which loses the request,
+		# and then loads the certificate from the ESP. confirm-first types the password.
+		machine
+		python3 ci/mok-chain/drive.py "$OUT/$S-off.log" 30 --step "Enroll MOK" "" -- "${QEMU[@]}" -serial stdio || rc=$?
+		key_from_disk || rc=$?
+		check "$S-4b-key-from-disk" "switched off at the menu, then MokManager steps: exit $rc; the machine certificate is in shim's list" key_enrolled
 	fi
 	if [ "$S" = confirm-first ]; then
 		check "$S-4c-confirmed-key-used" "vintner status after the install: $(get install KEY); requests for MokManager: $(get install MOK-REQUEST)" key_kept
