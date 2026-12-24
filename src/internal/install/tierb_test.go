@@ -285,3 +285,44 @@ func TestEntryPathOnESP(t *testing.T) {
 		t.Errorf("with shim: %s", got)
 	}
 }
+
+// Installing again on the same ESP makes a new machine key, so the loader of the
+// installation before is not the same file.
+func TestAnEarlierInstallationsRemovablePathIsReplaced(t *testing.T) {
+	shim := string(payloadtest.Content(payload.Shim))
+	for name, c := range map[string]struct {
+		vintner, boot map[string]string
+		replaced      bool
+	}{
+		"tier B, another key": {
+			vintner:  map[string]string{"shimx64.efi": shim, "grubx64.efi": "old key"},
+			boot:     map[string]string{"BOOTX64.EFI": shim, "grubx64.efi": "old key"},
+			replaced: true},
+		"no tier, another version": {
+			vintner:  map[string]string{"systemd-bootx64.efi": "old version"},
+			boot:     map[string]string{"BOOTX64.EFI": "old version"},
+			replaced: true},
+		"tier B before, but another Debian's GRUB": {
+			vintner: map[string]string{"shimx64.efi": shim, "grubx64.efi": "old key"},
+			boot:    map[string]string{"BOOTX64.EFI": shim, "grubx64.efi": "signed GRUB"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _, f, _ := tierBEnv(t)
+			for dir, files := range map[string]map[string]string{"EFI/BOOT": c.boot, "EFI/vintner": c.vintner} {
+				os.MkdirAll(filepath.Join(e.esp, dir), 0o755)
+				for n, content := range files {
+					if err := os.WriteFile(filepath.Join(e.esp, dir, n), []byte(content), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if _, err := Install(context.Background(), f); err != nil {
+				t.Fatal(err)
+			}
+			got, want := read(t, filepath.Join(e.esp, "EFI/BOOT/grubx64.efi")), read(t, filepath.Join(e.esp, "EFI/vintner/grubx64.efi"))
+			if bytes.Equal(got, want) != c.replaced {
+				t.Errorf("EFI/BOOT/grubx64.efi is %q, this installation's is %q", got, want)
+			}
+		})
+	}
+}

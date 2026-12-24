@@ -13,6 +13,7 @@
 #          loaders. With WINDOWS_ISO, Windows is real too: see below.
 #   removable    as secure-boot, but the other Debian has only \EFI\BOOT (grub-install
 #          --removable), with the same signed shim and GRUB as the converted system's \EFI\debian.
+#   again        nothing but an earlier vintner installation, tier B with another machine key.
 #   confirm-first  as own, with Secure Boot on: the machine key is confirmed while Debian's own
 #          shim and GRUB still start the machine, and only then is vintner installed
 #          (docs/secure-boot.md, 8.4)
@@ -26,15 +27,15 @@
 #
 # Needs: root (sudo), qemu-system-x86, qemu-utils, ovmf, mtools, sfdisk, openssl, sbsigntool,
 # python3-virt-firmware, a network.
-# Usage: ci/shared-esp/run.sh [own|other|secure-boot|removable|confirm-first]...   (writes ci/out/shared-esp/results.tsv)
+# Usage: ci/shared-esp/run.sh [own|other|secure-boot|removable|again|confirm-first]...   (writes ci/out/shared-esp/results.tsv)
 # shellcheck disable=SC2024 # the logs are written by this user into OUT; sudo is for the chroot
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 SCENARIOS=("$@")
-[ $# -gt 0 ] || SCENARIOS=(own other secure-boot removable confirm-first)
+[ $# -gt 0 ] || SCENARIOS=(own other secure-boot removable again confirm-first)
 has_sb() { [[ " ${SCENARIOS[*]} " == *" secure-boot "* || " ${SCENARIOS[*]} " == *" removable "* ]]; }
-has_keys() { has_sb || [[ " ${SCENARIOS[*]} " == *" confirm-first "* ]]; }
+has_keys() { has_sb || [[ " ${SCENARIOS[*]} " == *" again "* ]] || [[ " ${SCENARIOS[*]} " == *" confirm-first "* ]]; }
 sb_on() { [ "$S" != own ] && [ "$S" != other ]; } # this scenario runs with Secure Boot on
 two_debians() { [ "$S" = secure-boot ] || [ "$S" = removable ]; } # the other Debian is a real one
 WINDOWS_ISO=${WINDOWS_ISO:-}
@@ -189,6 +190,7 @@ sudo chroot "$MNT" env DEBIAN_FRONTEND=noninteractive LC_ALL=C sh -c \
 	'apt-get update && apt-get install -y --no-install-recommends /root/vintner-core.deb efibootmgr shim-signed' > "$OUT/packages.log" 2>&1 \
 	|| { tail -n 30 "$OUT/packages.log" >&2; exit 1; }
 sudo chroot "$MNT" dpkg-deb -x /root/vintner-platform.deb /root/vp
+cp "$MNT"/root/vp/usr/lib/vintner/payloads/uefi/{shimx64,mmx64,systemd-bootx64}.efi "$OUT/"
 sudo rm -f "$MNT/etc/resolv.conf"
 sudo mv "$MNT/etc/resolv.conf.ci-save" "$MNT/etc/resolv.conf"
 sudo rm -f "$MNT/root/vintner-platform.deb"
@@ -240,7 +242,7 @@ elif grep -q shared_esp=install /proc/cmdline; then
 	if [ -e /boot/efi/EFI/Microsoft ]; then
 		entry "Windows Boot Manager" '\EFI\Microsoft\Boot\bootmgfw.efi'
 	else
-		entry "Removable Debian" '\EFI\BOOT\BOOTX64.EFI'
+		entry "Removable path" '\EFI\BOOT\BOOTX64.EFI'
 	fi
 fi
 if [ "$step" = entries ]; then
@@ -334,10 +336,11 @@ OWNER=bbbbbbbb-cccc-dddd-eeee-ffffffffffff
 MOK_PASSWORD=vintner1
 if has_keys; then
 	mkdir -p "$K"
-	for n in pk windows; do
+	for n in pk windows old-machine; do
 		openssl req -new -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes -subj "/CN=vintner shared ESP test $n/" \
 			-keyout "$K/$n.key" -out "$K/$n.crt" 2>/dev/null
 	done
+	sbsign --key "$K/old-machine.key" --cert "$K/old-machine.crt" --output "$OUT/old-loader.efi" "$OUT/systemd-bootx64.efi" 2>/dev/null
 	sbsign --key "$K/windows.key" --cert "$K/windows.crt" --output "$OUT/windows-signed.efi" "$OUT/windows.efi" 2>/dev/null
 	# QEMU hands the installer's kernel straight to the firmware, which has to trust it.
 	sbsign --key "$K/windows.key" --cert "$K/windows.crt" --output "$OUT/vmlinuz-signed" "$OUT/vmlinuz" 2>/dev/null
@@ -557,6 +560,9 @@ ran_vintner() {
 	[[ "$(get "$1" ENTRY)" == vintner-os-1*.conf ]] && grep -q '"state":"GOOD"' "$OUT/$S-$1.log.txt" || return 1
 	! sb_on || { [ "$(get "$1" SB)" = 1 ] && grep -q '"machine_key":"enrolled"' "$OUT/$S-$1.log.txt" && ! grep -aqi "secure_boot=off\|secure boot tier\|MOK list" "$OUT/$S-$1.log.txt"; }
 }
+started_from_removable_path() {
+	grep -aq 'BdsDxe: starting .*\\EFI\\BOOT\\BOOTX64.EFI' "$OUT/$S-fallback.log.txt" && ran_vintner fallback
+}
 vintner_evidence() { echo "$(get "$1" ENTRY), Secure Boot $(get "$1" SB)"; }
 
 for S in "${SCENARIOS[@]}"; do
@@ -594,20 +600,29 @@ for S in "${SCENARIOS[@]}"; do
 		mcopy -i "$E" "$OUT/stock/debian/grubx64.efi" "$OUT/stock/debian/mmx64.efi" "$OUT/stock/debian/BOOTX64.CSV" ::/EFI/BOOT/
 		mcopy -i "$E" "$OUT/other-grub.cfg" ::/EFI/BOOT/grub.cfg
 	fi
+	if [ "$S" = again ]; then
+		mdeltree -i "$E" ::/EFI/Microsoft ::/EFI/debian
+		mmd -i "$E" ::/EFI/vintner
+		for f in vintner/shimx64.efi BOOT/BOOTX64.EFI; do mcopy -o -i "$E" "$OUT/shimx64.efi" "::/EFI/$f"; done
+		for d in vintner BOOT; do
+			mcopy -i "$E" "$OUT/old-loader.efi" "::/EFI/$d/grubx64.efi"
+			mcopy -i "$E" "$OUT/mmx64.efi" "::/EFI/$d/"
+		done
+	fi
 	others > "$OUT/$S-before.txt"
 	NEXT='Windows Boot Manager'
 	case $S in
 		other | secure-boot) NEXT+=$'\ndebian' ;;
-		removable) NEXT='Removable Debian' ;;
+		removable | again) NEXT='Removable path' ;;
 		confirm-first) NEXT=$'-\n-\n-\n-\n-\n'$NEXT ;; # the starts before the install
 	esac
 	LOOP=$(sudo losetup -P -f --show "$DISK")
 	sudo mount "${LOOP}p1" "$MNT"
 	printf -- '-\n%s\n' "$NEXT" | sudo tee "$MNT/root/next" >/dev/null
-	if two_debians; then
+	if two_debians || [ "$S" = again ]; then
 		echo "$MOK_PASSWORD" | sudo tee "$MNT/root/mok-password" >/dev/null
 		echo "--secure-boot B --mok-password-file /root/mok-password" | sudo tee "$MNT/root/install-args" >/dev/null
-		echo "$ROOT_PARTUUID" | sudo tee "$MNT/root/root-partuuid" >/dev/null
+		[ "$S" = again ] || echo "$ROOT_PARTUUID" | sudo tee "$MNT/root/root-partuuid" >/dev/null
 	elif [ "$S" = confirm-first ]; then
 		echo "$MOK_PASSWORD" | sudo tee "$MNT/root/mok-password" >/dev/null
 		echo "--secure-boot B" | sudo tee "$MNT/root/install-args" >/dev/null # no password: there is nothing left to ask
@@ -675,6 +690,9 @@ for S in "${SCENARIOS[@]}"; do
 	others > "$OUT/$S-after.txt"
 	if [ "$S" = own ] || [ "$S" = removable ] || [ "$S" = confirm-first ]; then
 		grep -v '/EFI/debian/' "$OUT/$S-before.txt" > "$OUT/$S-want.txt"
+	elif [ "$S" = again ]; then # EFI/BOOT is vintner's; row 8a says what it has to be
+		sed -i '/\/EFI\/BOOT\//d' "$OUT/$S-before.txt" "$OUT/$S-after.txt"
+		cp "$OUT/$S-before.txt" "$OUT/$S-want.txt"
 	else
 		cp "$OUT/$S-before.txt" "$OUT/$S-want.txt"
 	fi
@@ -690,7 +708,7 @@ for S in "${SCENARIOS[@]}"; do
 		key_from_disk || rc=$?
 		check "$S-4b-key-from-disk" "switched off at the menu, then MokManager steps: exit $rc; the machine certificate is in shim's list" key_enrolled
 	fi
-	if [ "$S" = removable ]; then
+	if [ "$S" = removable ] || [ "$S" = again ]; then
 		rc=0
 		confirm_key || rc=$?
 		check "$S-4b-key-confirmed" "MokManager steps: exit $rc; the machine certificate is in shim's list" key_enrolled
@@ -710,9 +728,13 @@ for S in "${SCENARIOS[@]}"; do
 		windows=$(mtype -i "$R@@1M" ::/windows.txt 2>/dev/null | tr -d '\r' | awk 'NF' | tr -s ' ' | paste -sd' ')
 		check "$S-6-windows-still-boots" "a real Windows PE, through its own boot entry: $windows" \
 			grep -q 'Microsoft Windows.*UEFISecureBootEnabled REG_DWORD 0x1' <<<"$windows"
-	elif [ "$S" != removable ]; then
+	elif [ "$S" != removable ] && [ "$S" != again ]; then
 		boot windows
 		check "$S-6-windows-still-boots" "through its own boot entry" ran_other windows windows
+	fi
+	if [ "$S" = again ]; then
+		boot fallback
+		check "$S-8a-removable-path-starts-the-new-system" "through EFI/BOOT/BOOTX64.EFI: $(vintner_evidence fallback)" started_from_removable_path
 	fi
 	if [ "$S" != removable ]; then
 		boot back
@@ -759,6 +781,7 @@ for S in "${SCENARIOS[@]}"; do
 			bad_loader_given_up
 	fi
 	others > "$OUT/$S-end.txt"
+	[ "$S" != again ] || sed -i '/\/EFI\/BOOT\//d' "$OUT/$S-end.txt"
 	check "$S-9-other-files-unchanged-at-the-end" "after all starts" cmp -s "$OUT/$S-want.txt" "$OUT/$S-end.txt"
 	rm -f "$DISK"
 done
