@@ -291,7 +291,12 @@ else
 	echo "SB: $(sb)"
 	echo "LOADER: $(cat /sys/firmware/efi/efivars/LoaderInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f | tail -c +5 | tr -d '\0')"
 	echo "CURRENT: $(efibootmgr | sed -n 's/^BootCurrent: //p')"
+	# One long line, read by the rows: no kernel message (it mounts a file system) may land in it.
+	read -r level _ < /proc/sys/kernel/printk
+	echo 1 > /proc/sys/kernel/printk
 	echo "STATUS: $(/usr/sbin/vintner status --json | tr -d ' \n')"
+	sleep 0.2 # until the serial port has it all
+	echo "$level" > /proc/sys/kernel/printk
 fi
 if [ -s /root/next ]; then
 	want=$(head -n 1 /root/next)

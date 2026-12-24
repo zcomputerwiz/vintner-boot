@@ -86,7 +86,12 @@ sudo tee "$MNT/usr/local/bin/vintner-lifecycle-report.sh" >/dev/null <<'EOF'
 exec > /dev/ttyS0 2>&1
 echo "=== REPORT-BEGIN"
 echo "SERVICE: $(systemctl is-active vintner-recovery-update.service)"
+# One long line, read by the rows: no kernel message (it mounts a file system) may land in it.
+read -r level _ < /proc/sys/kernel/printk
+echo 1 > /proc/sys/kernel/printk
 echo "STATUS: $(/usr/sbin/vintner status --json | tr -d ' \n')"
+sleep 0.2 # until the serial port has it all
+echo "$level" > /proc/sys/kernel/printk
 echo "SB: $(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | tr -d ' ')"
 if [ -e /root/ask ]; then
 	rm /root/ask
