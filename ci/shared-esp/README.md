@@ -9,24 +9,32 @@ The installer runs inside a Debian 13 guest that OVMF started, so it writes real
 | `own` | the stock loader of the system that is converted |
 | `other` | another Debian's: its `grub.cfg` names a filesystem that the converted system does not have. The converted system has `shim-signed` installed, whose removal script runs `grub-install` when it finds `\EFI\debian` |
 | `secure-boot` | a real second Debian's, on its own partition, with Debian's own signed shim and GRUB. Secure Boot is on from the start with Microsoft's certificates in `db`, as on a PC as sold; vintner is installed with `--secure-boot B` and the machine key is confirmed in MokManager |
+| `confirm-first` | the stock loader of the system that is converted, as in `own`: Debian's own signed shim and GRUB, which start the machine until vintner is installed. Secure Boot is on from the start. The machine key is confirmed first, and `vintner install --secure-boot B` runs after that ([`docs/secure-boot.md`](../../docs/secure-boot.md) §8.4) |
 
 | Row | Pass when |
 |---|---|
 | 0 | `secure-boot` only: with two Debian systems on the disk and no `--root-partuuid`, `vintner install` refuses (L7) |
-| 0b | `secure-boot` only: with Secure Boot on and no `--secure-boot`, `vintner install` refuses, and the ESP, boot storage, packages and boot entries are unchanged |
+| 0b | `secure-boot` and `confirm-first`: with Secure Boot on and no `--secure-boot`, `vintner install` refuses, and the ESP, boot storage, packages and boot entries are unchanged |
 | 0c | `other` only: a first `vintner install` without UEFI variables, as when the installer was started in BIOS mode, exits 0, makes no boot entry, keeps the stock packages and ends with a warning. The rows after it test what the warning advises: the same command with `--resume`, now with UEFI variables |
+| 0d | `confirm-first` only, as the rows to 0h: started by its own shim and GRUB with Secure Boot on, `vintner secureboot request` makes the key and writes the request |
+| 0e | The person chooses Continue boot in MokManager: Debian starts, and the same key is requested again |
+| 0f | The same after a wrong password three times |
+| 0f2 | The same after the machine was switched off at the menu |
+| 0g | Until then nothing on the ESP has changed |
+| 0h | The person confirms: Debian starts, and the command says the certificate is in shim's list already |
 | 1 | `vintner install` exits 0 |
 | 2 | `BootOrder` starts with the vintner entry |
 | 3 | the converted system's stock loader packages are purged |
 | 4 | every file that is not vintner's has the same hash as before (`own`: except `\EFI\debian`, which is gone) |
 | 4a | `secure-boot` only: `vintner status` says the machine key is `pending`; in rows 5 and 7 it says `enrolled` |
 | 4b | `secure-boot` only: after MokManager, the machine certificate is in shim's list |
+| 4c | `confirm-first` only: the installation kept the key that was confirmed, wrote no request, and `vintner status` says `enrolled` |
 | 5 | the next start boots generation 1, and it is blessed `GOOD`; `secure-boot`: with Secure Boot on and no health report about it |
 | 6 | Windows' boot entry starts Windows' loader |
 | 7 | the start after that boots vintner again |
 | 8 | `other`: the other Debian's boot entry starts its loader; `secure-boot`: that Debian boots from its own root with Secure Boot on |
 | 9 | as row 4, after all the starts |
-| 10 | Not `other`, as the rows to 16 ([`docs/loader-update.md`](../../docs/loader-update.md)): at shutdown, with the installed package, the boot loader is up to date |
+| 10 | Not `other` or `confirm-first`, as the rows to 16 ([`docs/loader-update.md`](../../docs/loader-update.md)): at shutdown, with the installed package, the boot loader is up to date |
 | 11 | With a newer package, the shutdown prepares the trial of its boot loader |
 | 12 | (`own`: a start like Safe Mode, without `multi-user.target`, as row 13) The machine is reset while the new loader replaces the old one |
 | 13 | The next boot finishes the update |

@@ -11,6 +11,9 @@
 #   secure-boot  as other, installed with --secure-boot B and then run with Secure Boot on.
 #          The other Debian is a real one on its own partition, with Debian's own signed
 #          loaders. With WINDOWS_ISO, Windows is real too: see below.
+#   confirm-first  as own, with Secure Boot on: the machine key is confirmed while Debian's own
+#          shim and GRUB still start the machine, and only then is vintner installed
+#          (docs/secure-boot.md, 8.4)
 #
 # Otherwise the other systems are stand-ins: a kernel whose command line names it, and which
 # has no root, so it prints that line, panics and resets.
@@ -21,14 +24,16 @@
 #
 # Needs: root (sudo), qemu-system-x86, qemu-utils, ovmf, mtools, sfdisk, openssl, sbsigntool,
 # python3-virt-firmware, a network.
-# Usage: ci/shared-esp/run.sh [own|other|secure-boot]...   (writes ci/out/shared-esp/results.tsv)
+# Usage: ci/shared-esp/run.sh [own|other|secure-boot|confirm-first]...   (writes ci/out/shared-esp/results.tsv)
 # shellcheck disable=SC2024 # the logs are written by this user into OUT; sudo is for the chroot
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 SCENARIOS=("$@")
-[ $# -gt 0 ] || SCENARIOS=(own other secure-boot)
+[ $# -gt 0 ] || SCENARIOS=(own other secure-boot confirm-first)
 has_sb() { [[ " ${SCENARIOS[*]} " == *" secure-boot "* ]]; }
+has_keys() { has_sb || [[ " ${SCENARIOS[*]} " == *" confirm-first "* ]]; }
+sb_on() { [ "$S" = secure-boot ] || [ "$S" = confirm-first ]; } # this scenario runs with Secure Boot on
 WINDOWS_ISO=${WINDOWS_ISO:-}
 has_sb || WINDOWS_ISO=
 OUT=ci/out/shared-esp
@@ -210,9 +215,32 @@ mountpoint -q /sys/firmware/efi/efivars || mount -t efivarfs efivarfs /sys/firmw
 stock() { dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'grub-*' 'shim-signed' 2>/dev/null | awk '$1=="ii"{print $2}' | paste -sd' '; }
 esp_disk=/dev/$(lsblk -no PKNAME "$(findmnt -no SOURCE /boot/efi)")
 esp_nr=$(cat "/sys/class/block/$(basename "$(findmnt -no SOURCE /boot/efi)")/partition")
-if grep -q shared_esp=install /proc/cmdline; then
-	efibootmgr -q -c -d "$esp_disk" -p "$esp_nr" -L "debian" -l '\EFI\debian\shimx64.efi'
-	efibootmgr -q -c -d "$esp_disk" -p "$esp_nr" -L "Windows Boot Manager" -l '\EFI\Microsoft\Boot\bootmgfw.efi'
+sb() { od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c | tr -d ' '; }
+entry() { efibootmgr -q -c -d "$esp_disk" -p "$esp_nr" -L "$1" -l "$2"; }
+request() { # what a product runs before it installs
+	/usr/sbin/vintner secureboot request --password-file /root/mok-password > /tmp/request 2>&1
+	echo "REQUEST: exit $? $(grep -oE 'created the machine key|a request for MokManager is written|already; no request was written' /tmp/request | paste -sd,)"
+	echo "CERT: $(sha256sum < /etc/vintner/secureboot/cert.der)"
+}
+# confirm-first: one line of /root/steps for each start before vintner is installed.
+step=
+if [ -s /root/steps ]; then
+	step=$(head -n 1 /root/steps)
+	sed -i 1d /root/steps
+	current=$(efibootmgr | sed -n 's/^BootCurrent: //p')
+	echo "STOCK: root=$(findmnt -no UUID /) sb=$(sb) entry=$(efibootmgr | sed -n "s/^Boot$current\*\? \([^\t]*\)\t.*/\1/p")"
+elif grep -q shared_esp=install /proc/cmdline; then
+	step=install
+	entry "debian" '\EFI\debian\shimx64.efi'
+	entry "Windows Boot Manager" '\EFI\Microsoft\Boot\bootmgfw.efi'
+fi
+if [ "$step" = entries ]; then
+	entry "Windows Boot Manager" '\EFI\Microsoft\Boot\bootmgfw.efi'
+	entry "debian" '\EFI\debian\shimx64.efi'
+elif [ "$step" = request ]; then
+	request
+elif [ "$step" = install ]; then
+	[ ! -e /root/steps ] || request
 	echo "STOCK-BEFORE: $(stock)"
 	mkdir -p /mnt/bs
 	mount "$(blkid -t LABEL=BOOTSTORAGE -o device)" /mnt/bs
@@ -224,7 +252,7 @@ if grep -q shared_esp=install /proc/cmdline; then
 		echo "REFUSAL: exit $? $(grep -m1 refused /tmp/refusal)"
 		install+=(--root-partuuid "$(cat /root/root-partuuid)")
 	fi
-	echo "INSTALL-SB: $(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c | tr -d ' ')"
+	echo "INSTALL-SB: $(sb)"
 	if [ "${#args[@]}" -gt 0 ]; then # Secure Boot is on: without a tier it must refuse, and change nothing
 		boot_state() { (cd /boot/efi && find . -type f -print0 | sort -z | xargs -0 sha256sum); find /mnt/bs | sort; stock; efibootmgr; }
 		boot_state > /tmp/before
@@ -243,13 +271,15 @@ if grep -q shared_esp=install /proc/cmdline; then
 	fi
 	"${install[@]}"
 	echo "INSTALL-RC: $?"
+	echo "CERT-AFTER: $(sha256sum < /etc/vintner/secureboot/cert.der)"
+	echo "MOK-REQUEST: $(find /sys/firmware/efi/efivars -name 'MokNew-*' | grep -c .)"
 	echo "KEY: $(/usr/sbin/vintner status --json --boot-storage /mnt/bs | tr -d ' \n' | grep -o '"machine_key":[^,]*')"
 	umount /mnt/bs
 	echo "STOCK-AFTER: $(stock)"
 else
 	f=/sys/firmware/efi/efivars/LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f
 	[ -r "$f" ] && echo "ENTRY: $(cat "$f" | tail -c +5 | tr -d '\0')"
-	echo "SB: $(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c | tr -d ' ')"
+	echo "SB: $(sb)"
 	echo "LOADER: $(cat /sys/firmware/efi/efivars/LoaderInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f | tail -c +5 | tr -d '\0')"
 	echo "CURRENT: $(efibootmgr | sed -n 's/^BootCurrent: //p')"
 	echo "STATUS: $(/usr/sbin/vintner status --json | tr -d ' \n')"
@@ -288,7 +318,7 @@ K=$OUT/keys
 SHIM_GUID=605dab50-e046-4300-abb6-3dd810dd8b23
 OWNER=bbbbbbbb-cccc-dddd-eeee-ffffffffffff
 MOK_PASSWORD=vintner1
-if has_sb; then
+if has_keys; then
 	mkdir -p "$K"
 	for n in pk windows; do
 		openssl req -new -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes -subj "/CN=vintner shared ESP test $n/" \
@@ -335,7 +365,7 @@ ACCEL=tcg
 [ -w /dev/kvm ] && ACCEL=kvm
 machine() { # sets QEMU: the machine of this scenario, without a serial port
 	local type=q35,accel=$ACCEL code=$CODE_FD secure=()
-	if [ "$S" = secure-boot ]; then
+	if sb_on; then
 		type+=,smm=on code=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd secure=(-global "driver=cfi.pflash01,property=secure,value=on")
 	fi
 	QEMU=(qemu-system-x86_64 -machine "$type" -m 2048 -smp 2 -nodefaults -display none -monitor none -no-reboot "${secure[@]}"
@@ -360,6 +390,34 @@ confirm_key() {
 	machine
 	python3 ci/mok-chain/drive.py "$OUT/$S-mokmanager.log" 180 --step "Enroll MOK" "<DN><CR>" --step "View key 0" "<DN><CR>" \
 		--step "Enroll the key(s)?" "<DN><CR>" --step "Password" "$MOK_PASSWORD<CR>" --step "Reboot" "<CR>" -- "${QEMU[@]}" -serial stdio
+}
+# The same prompt answered otherwise, and what starts after it: shim goes on to the loader,
+# or the machine is switched off after PROMPT_TIMEOUT and this is the next power-on.
+at_the_prompt() { # name [drive.py steps]
+	local name=$1 log=$OUT/$S-$1.log
+	shift
+	machine
+	python3 ci/mok-chain/drive.py "$log" "${PROMPT_TIMEOUT:-120}" "$@" -- "${QEMU[@]}" -serial stdio || return
+	tr -d '\r' < "$log" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' > "$log.txt"
+	if ! grep -aq "=== REPORT-END" "$log.txt"; then
+		cp "$log" "$OUT/$S-$name-prompt.log"
+		boot "$name"
+	fi
+}
+stock_debian() { [ "$(get "$1" STOCK)" = "root=$ROOT_UUID sb=1 entry=debian" ]; }
+# The PC still starts its own Debian, and the request can be written (again), with the same key.
+still_debian() { # name what-the-command-says
+	stock_debian "$1" && [ "$(get "$1" REQUEST)" = "$2" ] && [ "$(get "$1" CERT)" = "$(get request CERT)" ]
+}
+three_refused() { [ "$rc" = 0 ] && still_debian wrong "exit 0 a request for MokManager is written"; }
+switched_off() { # the first start ended at the menu
+	[ "$rc" = 0 ] && [ -s "$OUT/$S-off-prompt.log" ] && ! grep -aq "Linux version" "$OUT/$S-off-prompt.log" &&
+		still_debian off "exit 0 a request for MokManager is written"
+}
+esp_untouched() { cmp -s "$OUT/$S-before.txt" "$OUT/$S-prompts.txt" && ! mdir -b -i "$DISK@@$ESP_OFF" ::/EFI/vintner >/dev/null 2>&1; }
+key_kept() { # the install used the key that was confirmed, and asks for nothing
+	[ "$(get install CERT-AFTER)" = "$(get request CERT)" ] && [ "$(get install MOK-REQUEST)" = 0 ] &&
+		[ "$(get install KEY)" = '"machine_key":"enrolled"' ] && key_enrolled
 }
 key_enrolled() { # the machine certificate on the ESP is in shim's MokList
 	mcopy -o -n -i "$DISK@@$ESP_OFF" ::/EFI/vintner/machine-cert.cer "$OUT/$S-machine.cer"
@@ -444,11 +502,11 @@ order_starts_with() { # name description: the first entry of BootOrder has this 
 }
 ran_other() {
 	grep -aq "Command line:.*other_os=$2" "$OUT/$S-$1.log.txt" &&
-		{ [ "$S" != secure-boot ] || grep -aq "secureboot: Secure boot enabled" "$OUT/$S-$1.log.txt"; }
+		{ ! sb_on || grep -aq "secureboot: Secure boot enabled" "$OUT/$S-$1.log.txt"; }
 }
 ran_vintner() {
 	[[ "$(get "$1" ENTRY)" == vintner-os-1*.conf ]] && grep -q '"state":"GOOD"' "$OUT/$S-$1.log.txt" || return 1
-	[ "$S" != secure-boot ] || { [ "$(get "$1" SB)" = 1 ] && grep -q '"machine_key":"enrolled"' "$OUT/$S-$1.log.txt" && ! grep -aqi "secure_boot=off\|secure boot tier\|MOK list" "$OUT/$S-$1.log.txt"; }
+	! sb_on || { [ "$(get "$1" SB)" = 1 ] && grep -q '"machine_key":"enrolled"' "$OUT/$S-$1.log.txt" && ! grep -aqi "secure_boot=off\|secure boot tier\|MOK list" "$OUT/$S-$1.log.txt"; }
 }
 vintner_evidence() { echo "$(get "$1" ENTRY), Secure Boot $(get "$1" SB)"; }
 
@@ -462,7 +520,7 @@ for S in "${SCENARIOS[@]}"; do
 	E="$DISK@@$ESP_OFF"
 	mmd -i "$E" ::/EFI ::/EFI/BOOT ::/EFI/Microsoft ::/EFI/Microsoft/Boot
 	WINDOWS_EFI=$OUT/windows.efi
-	[ "$S" != secure-boot ] || WINDOWS_EFI=$OUT/windows-signed.efi
+	! sb_on || WINDOWS_EFI=$OUT/windows-signed.efi
 	if [ "$S" = secure-boot ] && [ -n "$WINDOWS_ISO" ]; then
 		WINDOWS_EFI=$WIN/bootmgfw.efi
 		mcopy -s -i "$E" "$WIN"/boot/* ::/EFI/Microsoft/Boot/
@@ -484,7 +542,10 @@ for S in "${SCENARIOS[@]}"; do
 	[ "$S" != secure-boot ] || mcopy -o -i "$E" "$OUT/other-grub.cfg" ::/EFI/debian/grub.cfg
 	others > "$OUT/$S-before.txt"
 	NEXT='Windows Boot Manager'
-	[ "$S" = own ] || NEXT+=$'\ndebian'
+	case $S in
+		other | secure-boot) NEXT+=$'\ndebian' ;;
+		confirm-first) NEXT=$'-\n-\n-\n-\n-\n'$NEXT ;; # the starts before the install
+	esac
 	LOOP=$(sudo losetup -P -f --show "$DISK")
 	sudo mount "${LOOP}p1" "$MNT"
 	printf -- '-\n%s\n' "$NEXT" | sudo tee "$MNT/root/next" >/dev/null
@@ -492,6 +553,10 @@ for S in "${SCENARIOS[@]}"; do
 		echo "$MOK_PASSWORD" | sudo tee "$MNT/root/mok-password" >/dev/null
 		echo "--secure-boot B --mok-password-file /root/mok-password" | sudo tee "$MNT/root/install-args" >/dev/null
 		echo "$ROOT_PARTUUID" | sudo tee "$MNT/root/root-partuuid" >/dev/null
+	elif [ "$S" = confirm-first ]; then
+		echo "$MOK_PASSWORD" | sudo tee "$MNT/root/mok-password" >/dev/null
+		echo "--secure-boot B" | sudo tee "$MNT/root/install-args" >/dev/null # no password: there is nothing left to ask
+		printf 'entries\nrequest\nrequest\nrequest\nrequest\ninstall\n' | sudo tee "$MNT/root/steps" >/dev/null
 	else
 		echo | sudo tee "$MNT/root/install-args" >/dev/null
 	fi
@@ -501,14 +566,44 @@ for S in "${SCENARIOS[@]}"; do
 
 	# The installer runs in a system that UEFI started: QEMU hands its kernel to OVMF.
 	KERNEL=$OUT/vmlinuz
-	if [ "$S" = secure-boot ]; then
+	if sb_on; then
 		secure_boot_on
 		KERNEL=$OUT/vmlinuz-signed
 	fi
-	boot install -kernel "$KERNEL" -initrd "$OUT/initrd.img" -append "root=UUID=$ROOT_UUID ro console=ttyS0,115200 shared_esp=install"
+	direct=(-kernel "$KERNEL" -initrd "$OUT/initrd.img" -append "root=UUID=$ROOT_UUID ro console=ttyS0,115200 shared_esp=install")
+	if [ "$S" = confirm-first ]; then
+		boot entries "${direct[@]}" # the firmware's boot entries, which a real PC has; then Debian's own loader starts it
+		boot request
+		check "$S-0d-request" "$(get request STOCK); $(get request REQUEST)" \
+			still_debian request "exit 0 created the machine key,a request for MokManager is written"
+		at_the_prompt missed --step "Enroll MOK" "<CR>" || true # the first item: Continue boot
+		check "$S-0e-prompt-passed-over" "Debian starts: $(get missed STOCK); again: $(get missed REQUEST)" \
+			still_debian missed "exit 0 a request for MokManager is written"
+		rc=0
+		wrong=(--step "Password:" "wrong<CR>" --step "doesn't match" "<CR>") # each one is refused before the next
+		at_the_prompt wrong --step "Enroll MOK" "<DN><CR>" --step "View key 0" "<DN><CR>" --step "Enroll the key(s)?" "<DN><CR>" \
+			"${wrong[@]}" "${wrong[@]}" "${wrong[@]}" --step "Failed to enroll" "<CR>" --step "Enroll MOK" "<CR>" || rc=$?
+		check "$S-0f-wrong-password" "three times, steps: exit $rc; Debian starts: $(get wrong STOCK); again: $(get wrong REQUEST)" \
+			three_refused
+		rc=0
+		PROMPT_TIMEOUT=30 at_the_prompt off --step "Enroll MOK" "" || rc=$?
+		check "$S-0f2-switched-off-at-the-prompt" "steps: exit $rc; Debian starts: $(get off STOCK); again: $(get off REQUEST)" \
+			switched_off
+		others > "$OUT/$S-prompts.txt"
+		check "$S-0g-nothing-installed-yet" "the ESP is as before" esp_untouched
+		rc=0
+		confirm_key || rc=$?
+		boot install
+		check "$S-0h-confirmed" "MokManager steps: exit $rc; Debian starts: $(get install STOCK); $(get install REQUEST)" \
+			still_debian install "exit 0 already; no request was written"
+	else
+		boot install "${direct[@]}"
+	fi
 	if [ "$S" = secure-boot ]; then
 		check "$S-0-refuses-to-guess-the-root" "two Debian systems on the disk, no --root-partuuid: $(get install REFUSAL)" \
 			grep -q '^exit [1-9].*refused: L7:.*--root-partuuid' <<<"$(get install REFUSAL)"
+	fi
+	if sb_on; then
 		check "$S-0b-refuses-without-a-tier" "Secure Boot $(get install INSTALL-SB), no --secure-boot: $(get install NO-TIER); changed: $(get install NO-TIER-CHANGED)" \
 			[ "$(get install INSTALL-SB) $(get install NO-TIER | cut -d' ' -f1-2) $(get install NO-TIER-CHANGED)" = "1 exit 1 nothing" ]
 	fi
@@ -523,7 +618,7 @@ for S in "${SCENARIOS[@]}"; do
 	check "$S-3-stock-packages-purged" "before: $(get install STOCK-BEFORE); after: $(get install STOCK-AFTER)" \
 		no_stock_packages "$(get install STOCK-AFTER)"
 	others > "$OUT/$S-after.txt"
-	if [ "$S" = own ]; then
+	if [ "$S" = own ] || [ "$S" = confirm-first ]; then
 		grep -v '/EFI/debian/' "$OUT/$S-before.txt" > "$OUT/$S-want.txt"
 	else
 		cp "$OUT/$S-before.txt" "$OUT/$S-want.txt"
@@ -535,6 +630,9 @@ for S in "${SCENARIOS[@]}"; do
 		check "$S-4a-key-pending" "vintner status after the install: $(get install KEY)" [ "$(get install KEY)" = '"machine_key":"pending"' ]
 		confirm_key || rc=$?
 		check "$S-4b-key-confirmed" "MokManager steps: exit $rc; the machine certificate is in shim's list" key_enrolled
+	fi
+	if [ "$S" = confirm-first ]; then
+		check "$S-4c-confirmed-key-used" "vintner status after the install: $(get install KEY); requests for MokManager: $(get install MOK-REQUEST)" key_kept
 	fi
 	boot first
 	check "$S-5-vintner-boots" "$(vintner_evidence first)" ran_vintner first
@@ -562,7 +660,7 @@ for S in "${SCENARIOS[@]}"; do
 		boot debian
 		check "$S-8-other-debian-still-boots" "through its own boot entry" ran_other debian debian
 	fi
-	if [ "$S" != other ]; then # docs/loader-update.md
+	if [ "$S" = own ] || [ "$S" = secure-boot ]; then # docs/loader-update.md
 		check "$S-10-loader-up-to-date" "at shutdown, with the installed package: nothing to do" says back "the boot loader is up to date"
 		packages new
 		boot update1

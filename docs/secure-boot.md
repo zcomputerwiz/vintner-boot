@@ -136,7 +136,7 @@ The certificate reaches the MOK list only through MokManager, at the console, be
 
 1. **The installer writes the request.** `vintner install --secure-boot B` writes three variables through efivarfs: `MokNew` (the certificate as a signature list), `MokAuth` (SHA-256 over `MokNew` and a password in UTF-16, MokManager's plain form) and `MokTimeout` = -1. This is what `mokutil --import` and `mokutil --timeout -1` write; vintner writes them itself so that it needs no further tool and the request can be unit-tested against a fake efivarfs.
 2. **The password.** One-time, used once at the console: 1 to 256 printable ASCII characters, because the firmware console can type nothing else. The product passes it (`--mok-password-file`; it is not printed then) or lets `vintner install` make one (10 characters from `a-z` and `2-9`, without the easily confused `l`, `o`, `0` and `1`) and print it with the three steps; either way the product must show it to the person before the restart.
-3. **First boot.** shim finds the request and starts MokManager, which waits with no time limit because of `MokTimeout`. The person chooses Enroll MOK, confirms, types the password and restarts (E1). From then on the machine boots like tier A.
+3. **First boot.** shim finds the request and starts MokManager, which waits with no time limit because of `MokTimeout`. This holds for that one start: MokManager deletes `MokNew` and `MokTimeout` before it shows its menu, so a machine that is switched off there has lost the request (E3b). The person chooses Enroll MOK, confirms, types the password and restarts (E1). From then on the machine boots like tier A.
 4. **Already enrolled.** If `MokListRT` already holds the certificate (a reinstall that kept the key), no request is written.
 
 `MokTimeout` -1 is required, not a refinement: with the default, a person who misses a 10-second prompt loses the request, and the machine then refuses its own loader (E2, E3).
@@ -147,12 +147,12 @@ Between the takeover and the confirmation the machine can start nothing but MokM
 
 | Event | Result |
 |---|---|
-| The person types a wrong password three times (E5) | Nothing is enrolled, and nothing boots |
-| The request is gone (E2 shows it for a missed prompt; Continue boot in MokManager's menu is expected to end the same way and is not a row yet) | shim refuses the loader, shows the refusal and offers MokManager again |
+| The person types a wrong password three times (E5) | Nothing is enrolled, and MokManager shows its menu again. The person can choose Enroll MOK once more; leaving the menu ends as in the next row |
+| The request is gone: a prompt that ran out (E2), Continue boot in the menu (E6), or the machine switched off at the menu (E3b) | shim refuses the loader, shows the refusal and offers MokManager again |
 | From there | Enroll key from disk, then `EFI/vintner/machine-cert.cer`: no password, physical presence is the proof. The next boot works (E4) |
 | The ESP copy of the certificate was removed | External recovery media, or Secure Boot off in firmware setup, as for a tier A machine whose `db` lost the certificate |
 
-A product that cannot accept this window uses the two-step order where the stock Debian shim is still the boot path: `vintner secureboot request` (the request alone; it makes the key in `/etc/vintner/secureboot` when there is none, `--password-file` as above), restart, confirm, then `vintner install --secure-boot B`, which keeps that key, finds the certificate in `MokListRT` and has nothing left to ask. The certificate's subject then names a random ID, not the installation's; nothing reads it.
+A product that cannot accept this window uses the two-step order where the stock Debian shim is still the boot path: `vintner secureboot request` (the request alone; it makes the key in `/etc/vintner/secureboot` when there is none, `--password-file` as above), restart, confirm, then `vintner install --secure-boot B`, which keeps that key, finds the certificate in `MokListRT` and has nothing left to ask. A prompt that is passed over, answered with wrong passwords or switched off then only costs another `vintner secureboot request`: the stock system still starts, and the same key is asked for again (`ci/shared-esp`, scenario `confirm-first`). The product should install only when that command says that the certificate is in shim's MOK list already; `vintner install` itself does not insist, and writes a request as in the one-step order when it is not. The key must survive the restart, so a live system has to keep `--dir` on a disk. The certificate's subject then names a random ID, not the installation's; nothing reads it.
 
 ### 8.5 Installer and publisher
 
