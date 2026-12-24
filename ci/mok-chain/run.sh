@@ -181,6 +181,12 @@ EOF
 }
 has_var() { virt-fw-vars -i "$OUT/vars.fd" --print 2>/dev/null | grep -aq "^$1 "; }
 
+# What is left of the request: "kept" (MokNew, which holds the certificate), "auth-only"
+# (just the password's hash: nothing to enroll any more) or "gone".
+request() {
+	if has_var MokNew; then echo kept; elif has_var MokAuth; then echo auth-only; else echo gone; fi
+}
+
 ACCEL=tcg
 [ -w /dev/kvm ] && ACCEL=kvm
 BOOT_TIMEOUT=120
@@ -252,13 +258,18 @@ row E1-confirm-with-password "$got | $(boot E1-boot2)" "NONE - - | os-1 enabled 
 # request and goes on to the loader, which it refuses.
 new_disk machine machine; new_vars "$MS" request
 got=$(BOOT_TIMEOUT=60 boot E2)
-row E2-no-key-request-lost "$got request=$(has_var MokAuth && echo kept || echo gone)" "NONE - violation request=gone"
+row E2-no-key-request-lost "$got request=$(request)" "NONE - violation request=gone"
 
-# E3: with MokTimeout -1 MokManager waits, and the request is still there.
+# E3: with MokTimeout -1 MokManager waits. It has taken MokNew and MokTimeout out of the
+# firmware's variables by then, so switching the machine off at the menu loses the request:
+# the next power-on counts down, has nothing to enroll, and shim refuses the loader.
 new_disk machine machine; new_vars "$MS" request wait
 got=$(BOOT_TIMEOUT=60 boot E3)
-row E3-no-key-waits "$got request=$(has_var MokAuth && echo kept || echo gone) menu=$(grep -aq 'Booting in' "$OUT/E3.log" && echo countdown || echo waiting)" \
-	"NONE - - request=kept menu=waiting"
+row E3-no-key-waits "$got request=$(request) menu=$(grep -aq 'Booting in' "$OUT/E3.log" && echo countdown || echo waiting)" \
+	"NONE - - request=auth-only menu=waiting"
+got=$(BOOT_TIMEOUT=60 boot E3-boot2 --step "Press any key to perform MOK management" " " --step "Continue boot" "<CR>")
+row E3b-switched-off-at-the-menu "$got request=$(request) offered=$(grep -aq 'Enroll MOK' "$OUT/E3-boot2.log" && echo yes || echo no)" \
+	"NONE - violation request=gone offered=no"
 
 # E4: no request at all. shim refuses the loader and offers MokManager, where the
 # certificate file on the ESP is enrolled; the next power-on boots.
@@ -268,12 +279,20 @@ got=$(boot E4-boot1 --step "Security Violation" "<CR>" --step "Press any key to 
 	--step "View key 0" "<DN><CR>" --step "Enroll the key(s)?" "<DN><CR>" --step "Reboot" "<CR>")
 row E4-enroll-from-disk "$got | $(boot E4-boot2)" "NONE - violation | os-1 enabled -"
 
-# E5: a wrong password three times enrolls nothing.
+# E5: a wrong password three times enrolls nothing. The menu comes back, and the person
+# chooses Continue boot.
 new_disk machine machine; new_vars "$MS" request
+wrong=(--step "Password:" "wrong<CR>" --step "doesn't match" "<CR>") # each one is refused before the next
 got=$(BOOT_TIMEOUT=60 boot E5-boot1 --step "Press any key to perform MOK management" " " --step "Enroll MOK" "<DN><CR>" \
-	--step "View key 0" "<DN><CR>" --step "Enroll the key(s)?" "<DN><CR>" \
-	--step "Password" "wrong<CR><WAIT><WAIT>wrong<CR><WAIT><WAIT>wrong<CR><WAIT><WAIT><CR>")
-row E5-wrong-password "$(echo "$got" | cut -d' ' -f1,2) | $(BOOT_TIMEOUT=60 boot E5-boot2 | cut -d' ' -f1,2)" "NONE - | NONE -"
+	--step "View key 0" "<DN><CR>" --step "Enroll the key(s)?" "<DN><CR>" "${wrong[@]}" "${wrong[@]}" "${wrong[@]}" \
+	--step "Failed to enroll" "<CR>" --step "Enroll MOK" "<CR>")
+request=$(request)
+row E5-wrong-password "$got request=$request | $(BOOT_TIMEOUT=60 boot E5-boot2)" "NONE - violation request=gone | NONE - violation"
+
+# E6: MokManager waits (MokTimeout -1), and the person chooses Continue boot.
+new_disk machine machine; new_vars "$MS" request wait
+got=$(BOOT_TIMEOUT=60 boot E6 --step "Enroll MOK" "<CR>")
+row E6-continue-boot "$got request=$(request)" "NONE - violation request=gone"
 
 echo "trixie packages:"; cat "$OUT/versions.txt"
 echo "shim's signers:"; cut -f2 "$K/shim-cas.txt"

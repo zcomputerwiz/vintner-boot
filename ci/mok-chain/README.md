@@ -40,16 +40,18 @@ Every row has Secure Boot enforced. "MOK" means the machine certificate is in `M
 | R2 | MOK, and the machine certificate is in `dbx` | shim refuses the loader |
 | E1 | A pending request; a person chooses Enroll MOK and types the password | The next power-on boots |
 | E2 | A pending request; nobody presses a key | After 10 seconds shim deletes the request, then refuses the loader |
-| E3 | A pending request with `MokTimeout` -1; nobody presses a key | MokManager waits at its menu; the request is still there |
+| E3 | A pending request with `MokTimeout` -1; nobody presses a key | MokManager waits at its menu. `MokNew` and `MokTimeout` are deleted already; only `MokAuth` is left |
+| E3b | The machine was switched off at that menu, and is switched on again | MokManager counts 10 seconds down and offers nothing to enroll, then shim refuses the loader |
 | E4 | No request; after the refusal a person chooses Enroll key from disk and the certificate file on the ESP | The next power-on boots |
-| E5 | A pending request; a wrong password three times | Nothing is enrolled, nothing boots |
+| E5 | A pending request; a wrong password three times, then Continue boot in the menu that comes back | Nothing is enrolled, nothing boots |
+| E6 | A pending request with `MokTimeout` -1; Continue boot | The request is gone, and shim refuses the loader |
 
 ## Findings
 
 1. **The chain holds (risk 1).** shim verifies the loader against the MOK list, and systemd-boot's `LoadImage()` of a UKI goes through shim's verification too. A UKI that the MOK does not vouch for is refused (M2, M3), whichever loader started it (M6).
 2. **Debian's signed systemd-boot would also work (M5).** The design signs the loader with the machine key anyway, so that tiers A and B share one signing path and the loader does not depend on a second package.
 3. **Both Microsoft CAs start Debian's shim.** `shim-signed` 1.51~1+deb13u1 carries a 2011 and a 2023 signature, so a machine whose `db` has only one of them boots (C1, C2).
-4. **An unanswered request is lost (E2).** MokManager's prompt lasts 10 seconds. When it ends, shim deletes `MokNew` and `MokAuth`, and the machine-signed loader is then refused. The installer must set `MokTimeout` to -1 (E3).
+4. **An unanswered request is lost (E2).** MokManager's prompt lasts 10 seconds. When it ends, shim deletes `MokNew` and `MokAuth`, and the machine-signed loader is then refused. The installer must set `MokTimeout` to -1 (E3). That covers one start: MokManager takes `MokNew` and `MokTimeout` out of the variables before it shows the menu, so the request is also lost when the machine is switched off there (E3b).
 5. **There is a way back without a request (E4).** After a refusal shim offers MokManager, and Enroll key from disk takes the certificate from a file on the ESP with no password. The design keeps the certificate there for this.
 6. **Revocation reaches the machine-signed loader (R1, R2).** A raised `SbatLevel` refuses a systemd-boot whose `.sbat` generation is too low, although the MOK vouches for its signature, so a shim or SBAT update can require a newer loader payload first.
 

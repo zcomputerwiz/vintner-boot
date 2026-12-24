@@ -102,3 +102,22 @@ func TestSecureBootRequestRefusals(t *testing.T) {
 		})
 	}
 }
+
+// The request does not survive an unanswered menu (ci/mok-chain E3b), and before the
+// installation there is no certificate on the ESP to enroll from: the text says what works.
+func TestTheRequestTextSaysWhatToDoWhenItIsLost(t *testing.T) {
+	text := func(installed bool) string {
+		var b bytes.Buffer
+		printMOKRequest(&b, "pw", false, installed)
+		if !strings.Contains(b.String(), "Do not switch the machine off at that menu") {
+			t.Errorf("no warning: %q", b.String())
+		}
+		return b.String()
+	}
+	if s := text(true); strings.Contains(s, "run this command again") || !strings.Contains(s, "machine-cert.cer") {
+		t.Errorf("after vintner install: %q", s)
+	}
+	if s := text(false); !strings.Contains(s, "If that happens, run this command again") {
+		t.Errorf("after vintner secureboot request: %q", s)
+	}
+}

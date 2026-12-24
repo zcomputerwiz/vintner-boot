@@ -186,21 +186,29 @@ func runSecureBootRequest(args []string, stdout, stderr io.Writer) int {
 	if err := secureboot.WriteMOKRequest(*efivars, der, password); err != nil {
 		return fail("%v", err)
 	}
-	printMOKRequest(stdout, password, *passwordFile != "")
+	printMOKRequest(stdout, password, *passwordFile != "", false)
 	return 0
 }
 
 // printMOKRequest tells the person what to do at the console. The steps are
-// the menu items MokManager shows (ci/mok-chain E1).
-func printMOKRequest(w io.Writer, password string, fromFile bool) {
+// the menu items MokManager shows (ci/mok-chain E1). MokManager deletes the request
+// before it shows the menu, so leaving it unanswered loses the request (E3b, E6);
+// installed says that vintner install has put the certificate on the ESP.
+func printMOKRequest(w io.Writer, password string, fromFile, installed bool) {
 	pw := password
 	if fromFile {
 		pw = "the one in the password file"
+	}
+	const fromDisk = `choose "Enroll key from disk" in MokManager and the file EFI/vintner/machine-cert.cer on the ESP`
+	lost := fromDisk
+	if !installed {
+		lost = "run this command again; if vintner is installed and does not start, " + fromDisk
 	}
 	fmt.Fprintf(w, `Secure Boot tier B: a request for MokManager is written. At the next boot shim starts MokManager, which shows its menu and waits for a person at the console:
   1. choose "Enroll MOK", then "Continue" and "Yes"
   2. type the one-time password: %s
   3. choose "Reboot"
-Until then nothing vintner signed starts with Secure Boot on. If the request is lost, choose "Enroll key from disk" in MokManager and the file EFI/vintner/machine-cert.cer on the ESP.
-`, pw)
+Until then nothing vintner signed starts with Secure Boot on.
+Do not switch the machine off at that menu, and do not choose "Continue boot": the request is gone then. If that happens, %s.
+`, pw, lost)
 }

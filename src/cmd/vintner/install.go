@@ -196,7 +196,7 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 	case "B":
 		fmt.Fprintf(stdout, "Secure Boot tier B: the machine certificate is %s; DKMS signs out-of-tree kernel modules with the machine key (%s), which the kernel trusts through shim's MOK list, so signed modules load with Secure Boot on\n", filepath.Join(*sbDir, "cert.der"), secureboot.DKMSDropIn)
 		if res.MOKPassword != "" {
-			printMOKRequest(stdout, res.MOKPassword, *mokPasswordFile != "")
+			printMOKRequest(stdout, res.MOKPassword, *mokPasswordFile != "", true)
 		}
 	}
 	fmt.Fprintf(stdout, "installed: %d changes; installation %s; generation 1 is TRYING and is blessed GOOD by the first boot that reaches boot-complete.target\n", len(res.Changed), res.Manifest.InstallationID)
