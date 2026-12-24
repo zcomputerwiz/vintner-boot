@@ -36,8 +36,9 @@ The installer runs inside a Debian 13 guest that OVMF started, so it writes real
 | 9 | as row 4, after all the starts |
 | 10 | Not `other` or `confirm-first`, as the rows to 16 ([`docs/loader-update.md`](../../docs/loader-update.md)): at shutdown, with the installed package, the boot loader is up to date |
 | 11 | With a newer package, the shutdown prepares the trial of its boot loader |
+| 12a | The machine is switched off while it writes the new loader to the ESP: a temporary file is left there |
 | 12 | (`own`: a start like Safe Mode, without `multi-user.target`, as row 13) The machine is reset while the new loader replaces the old one |
-| 13 | The next boot finishes the update |
+| 13 | The next boot finishes the update, and no temporary file is left on the ESP |
 | 14 | The boot after it starts the new loader through vintner's own entry, and nothing of the trial is left |
 | 15 | A package whose loader never returns: its trial hangs |
 | 16 | The next power-on starts the loader that works; the bad one is removed and not tried again |

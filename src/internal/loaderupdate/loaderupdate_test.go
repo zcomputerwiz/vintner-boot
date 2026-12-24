@@ -171,6 +171,9 @@ func (m *machine) clean(what, version string) {
 	if _, err := os.Stat(m.o.esp(nextDir)); !os.IsNotExist(err) {
 		m.t.Errorf("%s: %s is still there", what, nextDir)
 	}
+	if half, _ := filepath.Glob(m.o.esp("EFI/*/.*")); len(half) != 0 {
+		m.t.Errorf("%s: left over: %v", what, half)
+	}
 	entries, _ := efivar.BootEntries(m.o.EFIVarDir)
 	if len(entries) != 1 || entries[0].Number != m.old {
 		m.t.Errorf("%s: boot entries %v", what, entries)
@@ -180,6 +183,20 @@ func (m *machine) clean(what, version string) {
 	}
 	if _, ok, _ := efivar.BootNext(m.o.EFIVarDir); ok {
 		m.t.Errorf("%s: BootNext is still set", what)
+	}
+}
+
+// halfWritten leaves what a power cut in the middle of the next write leaves on the ESP.
+func (m *machine) halfWritten(step string) {
+	if step != "loader-promote" && step != "loader-copy" {
+		return
+	}
+	for _, f := range files(m.tier) {
+		for _, p := range []string{mainDir + "/." + f.name, removableDir + "/." + f.removable} {
+			if err := os.WriteFile(m.o.esp(p+"-123456789"), []byte("half"), 0o644); err != nil {
+				m.t.Fatal(err)
+			}
+		}
 	}
 }
 
@@ -259,6 +276,7 @@ func TestAPowerCutAfterAnyStep(t *testing.T) {
 				hit = func(name string) {
 					if n++; n == at {
 						where = name
+						m.halfWritten(name)
 						panic(cut{})
 					}
 				}

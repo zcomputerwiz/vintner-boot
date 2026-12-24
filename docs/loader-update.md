@@ -16,7 +16,7 @@ A start that does not reach `multi-user.target`, such as a product's Safe Mode, 
 
 Upgrading `vintner-core` leaves the service running, and starts it when it is new, so the next shutdown already does the work. Versions before this one stopped it at every upgrade, and the update came one restart later.
 
-**Power cuts.** Before the trial has booted well, `BootOrder` leads to the old files, which are untouched. While they are replaced, `BootNext` leads to the new ones, each file is replaced by a rename, and both sets are known to start. The next healthy boot finishes what was interrupted. The unit tests cut the power after every step; `ci/shared-esp` does it once for real.
+**Power cuts.** Before the trial has booted well, `BootOrder` leads to the old files, which are untouched. While they are replaced, `BootNext` leads to the new ones, each file is replaced by a rename, and both sets are known to start. The next healthy boot finishes what was interrupted, and removes a half-written temporary file (`.<name>-<number>` next to the file it was for). The unit tests cut the power after every step; `ci/shared-esp` does it twice for real, once in the middle of a write. A cut right after a rename can leave the space of the old file without a name; Debian's `fsck.fat` makes a file `FSCK0000.REC` of it at the next start, in the root of the ESP. Vintner leaves such files alone, because they can hold anybody's data.
 
 ## The removable path and other systems
 
