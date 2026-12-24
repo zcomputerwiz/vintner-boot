@@ -190,7 +190,9 @@ sudo chroot "$MNT" env DEBIAN_FRONTEND=noninteractive LC_ALL=C sh -c \
 	'apt-get update && apt-get install -y --no-install-recommends /root/vintner-core.deb efibootmgr shim-signed' > "$OUT/packages.log" 2>&1 \
 	|| { tail -n 30 "$OUT/packages.log" >&2; exit 1; }
 sudo chroot "$MNT" dpkg-deb -x /root/vintner-platform.deb /root/vp
-cp "$MNT"/root/vp/usr/lib/vintner/payloads/uefi/{shimx64,mmx64,systemd-bootx64}.efi "$OUT/"
+for f in shimx64 mmx64 systemd-bootx64; do
+	sudo cat "$MNT/root/vp/usr/lib/vintner/payloads/uefi/$f.efi" > "$OUT/$f.efi" # only root may enter /root
+done
 sudo rm -f "$MNT/etc/resolv.conf"
 sudo mv "$MNT/etc/resolv.conf.ci-save" "$MNT/etc/resolv.conf"
 sudo rm -f "$MNT/root/vintner-platform.deb"
