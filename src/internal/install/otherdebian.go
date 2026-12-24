@@ -37,16 +37,11 @@ func otherDebian(espDir, target, rootFSUUID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cfg, err := os.ReadFile(filepath.Join(dir, "grub.cfg"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	id, own, err := grubCfgNames(dir, target, rootFSUUID)
+	if err != nil || own {
 		return "", err
 	}
-	if m := grubSearchRe.FindSubmatch(cfg); m != nil {
-		id := strings.Trim(string(m[1]), `"'`)
-		own, err := targetHasFS(target, rootFSUUID, id)
-		if err != nil || own {
-			return "", err
-		}
+	if id != "" {
 		return "it belongs to another Debian (its grub.cfg names filesystem " + id + ")", nil
 	}
 	for _, f := range files {
@@ -62,6 +57,22 @@ func otherDebian(espDir, target, rootFSUUID string) (string, error) {
 		}
 	}
 	return "it may belong to another Debian (nothing in it shows that it is this system's)", nil
+}
+
+// grubCfgNames returns the filesystem that the grub.cfg in a directory of the ESP names,
+// "" when there is none, and whether that filesystem is the target's.
+func grubCfgNames(dir, target, rootFSUUID string) (id string, own bool, err error) {
+	cfg, err := os.ReadFile(filepath.Join(dir, "grub.cfg"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", false, err
+	}
+	m := grubSearchRe.FindSubmatch(cfg)
+	if m == nil {
+		return "", false, nil
+	}
+	id = strings.Trim(string(m[1]), `"'`)
+	own, err = targetHasFS(target, rootFSUUID, id)
+	return id, own, err
 }
 
 // isTargetsCoreEFI says whether a loader is the unsigned GRUB that the target's own

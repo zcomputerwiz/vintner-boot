@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zcomputerwiz/vintner-boot/src/internal/payload"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/payload/payloadtest"
 )
 
 const otherFS = "11111111-2222-4333-8444-555555555555"
@@ -151,6 +154,61 @@ func TestADebianLoaderWithoutAGrubCfgStaysUnlessItIsTheTargets(t *testing.T) {
 				}
 				if started := res.NotStarted == ""; started != variables {
 					t.Errorf("NotStarted = %q", res.NotStarted)
+				}
+			})
+		}
+	}
+}
+
+// Debian's signed shim and GRUB are the same files in every Debian, and vintner's shim is
+// that one: only the grub.cfg beside them says whose \EFI\BOOT is (grub-install
+// --removable and --force-extra-removable write it).
+func TestTheSignedLoaderInTheRemovablePathStaysUnlessItIsTheTargets(t *testing.T) {
+	shim := string(payloadtest.Content(payload.Shim))
+	cfg := func(fs string) string { return "search.fs_uuid " + fs + " root \n" }
+	for name, c := range map[string]struct {
+		boot, debian map[string]string // the files of \EFI\BOOT and \EFI\debian
+		own          bool
+	}{
+		"another Debian's, alone": {
+			boot: map[string]string{"BOOTX64.EFI": shim, "grubx64.efi": "signed GRUB", "grub.cfg": cfg(otherFS)}},
+		"another Debian's, beside the target's": {
+			boot:   map[string]string{"BOOTX64.EFI": shim, "grubx64.efi": "signed GRUB", "grub.cfg": cfg(otherFS)},
+			debian: map[string]string{"shimx64.efi": shim, "grubx64.efi": "signed GRUB", "grub.cfg": cfg(rootFS)}},
+		"nothing says whose": {
+			boot: map[string]string{"BOOTX64.EFI": shim, "grubx64.efi": "signed GRUB"}},
+		"another GRUB beside the target's": {
+			boot:   map[string]string{"BOOTX64.EFI": shim, "grubx64.efi": "another GRUB"},
+			debian: map[string]string{"shimx64.efi": shim, "grubx64.efi": "signed GRUB", "grub.cfg": cfg(rootFS)}},
+		"the target's, alone": {
+			boot: map[string]string{"BOOTX64.EFI": shim, "grubx64.efi": "signed GRUB", "grub.cfg": cfg(rootFS)}, own: true},
+		"the target's, without a grub.cfg": {
+			boot:   map[string]string{"BOOTX64.EFI": shim, "grubx64.efi": "signed GRUB"},
+			debian: map[string]string{"shimx64.efi": shim, "grubx64.efi": "signed GRUB", "grub.cfg": cfg(rootFS)}, own: true},
+	} {
+		for _, tier := range []string{"none", "B"} {
+			t.Run(name+", tier "+tier, func(t *testing.T) {
+				e, _, f, _ := fullEnv(t, "uefi")
+				if tier == "B" {
+					e, _, f, _ = tierBEnv(t)
+				}
+				for dir, files := range map[string]map[string]string{"EFI/BOOT": c.boot, "EFI/debian": c.debian} {
+					for n, content := range files {
+						os.MkdirAll(filepath.Join(e.esp, dir), 0o755)
+						if err := os.WriteFile(filepath.Join(e.esp, dir, n), []byte(content), 0o644); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if _, err := Install(context.Background(), f); err != nil {
+					t.Fatal(err)
+				}
+				same := true
+				for n, content := range c.boot {
+					same = same && string(read(t, filepath.Join(e.esp, "EFI/BOOT", n))) == content
+				}
+				if same == c.own {
+					t.Errorf("EFI/BOOT unchanged: %v, the target's own: %v", same, c.own)
 				}
 			})
 		}

@@ -11,6 +11,8 @@
 #   secure-boot  as other, installed with --secure-boot B and then run with Secure Boot on.
 #          The other Debian is a real one on its own partition, with Debian's own signed
 #          loaders. With WINDOWS_ISO, Windows is real too: see below.
+#   removable    as secure-boot, but the other Debian has only \EFI\BOOT (grub-install
+#          --removable), with the same signed shim and GRUB as the converted system's \EFI\debian.
 #   confirm-first  as own, with Secure Boot on: the machine key is confirmed while Debian's own
 #          shim and GRUB still start the machine, and only then is vintner installed
 #          (docs/secure-boot.md, 8.4)
@@ -24,16 +26,17 @@
 #
 # Needs: root (sudo), qemu-system-x86, qemu-utils, ovmf, mtools, sfdisk, openssl, sbsigntool,
 # python3-virt-firmware, a network.
-# Usage: ci/shared-esp/run.sh [own|other|secure-boot|confirm-first]...   (writes ci/out/shared-esp/results.tsv)
+# Usage: ci/shared-esp/run.sh [own|other|secure-boot|removable|confirm-first]...   (writes ci/out/shared-esp/results.tsv)
 # shellcheck disable=SC2024 # the logs are written by this user into OUT; sudo is for the chroot
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 SCENARIOS=("$@")
-[ $# -gt 0 ] || SCENARIOS=(own other secure-boot confirm-first)
-has_sb() { [[ " ${SCENARIOS[*]} " == *" secure-boot "* ]]; }
+[ $# -gt 0 ] || SCENARIOS=(own other secure-boot removable confirm-first)
+has_sb() { [[ " ${SCENARIOS[*]} " == *" secure-boot "* || " ${SCENARIOS[*]} " == *" removable "* ]]; }
 has_keys() { has_sb || [[ " ${SCENARIOS[*]} " == *" confirm-first "* ]]; }
-sb_on() { [ "$S" = secure-boot ] || [ "$S" = confirm-first ]; } # this scenario runs with Secure Boot on
+sb_on() { [ "$S" != own ] && [ "$S" != other ]; } # this scenario runs with Secure Boot on
+two_debians() { [ "$S" = secure-boot ] || [ "$S" = removable ]; } # the other Debian is a real one
 WINDOWS_ISO=${WINDOWS_ISO:-}
 has_sb || WINDOWS_ISO=
 OUT=ci/out/shared-esp
@@ -234,7 +237,11 @@ elif grep -q shared_esp=install /proc/cmdline; then
 	debian=shimx64.efi
 	[ -e /boot/efi/EFI/debian/$debian ] || debian=grubx64.efi
 	entry "debian" "\\EFI\\debian\\$debian"
-	entry "Windows Boot Manager" '\EFI\Microsoft\Boot\bootmgfw.efi'
+	if [ -e /boot/efi/EFI/Microsoft ]; then
+		entry "Windows Boot Manager" '\EFI\Microsoft\Boot\bootmgfw.efi'
+	else
+		entry "Removable Debian" '\EFI\BOOT\BOOTX64.EFI'
+	fi
 fi
 if [ "$step" = entries ]; then
 	entry "Windows Boot Manager" '\EFI\Microsoft\Boot\bootmgfw.efi'
@@ -552,7 +559,7 @@ for S in "${SCENARIOS[@]}"; do
 	DISK=$OUT/$S.raw
 	cp --sparse=always "$BASE" "$DISK"
 	# own and other convert the only Debian root on the disk.
-	if has_sb && [ "$S" != secure-boot ]; then sfdisk -q --delete "$DISK" "$OTHER_NR"; fi
+	if has_sb && ! two_debians; then sfdisk -q --delete "$DISK" "$OTHER_NR"; fi
 	cp "$VARS_TEMPLATE" "$OUT/$S-vars.fd"
 	E="$DISK@@$ESP_OFF"
 	mmd -i "$E" ::/EFI ::/EFI/BOOT ::/EFI/Microsoft ::/EFI/Microsoft/Boot
@@ -576,16 +583,23 @@ for S in "${SCENARIOS[@]}"; do
 		mcopy -s -i "$E" "$OUT/stock/debian" ::/EFI/
 	fi
 	[ "$S" != secure-boot ] || mcopy -o -i "$E" "$OUT/other-grub.cfg" ::/EFI/debian/grub.cfg
+	if [ "$S" = removable ]; then # what grub-install --removable writes, and no Windows
+		mdeltree -i "$E" ::/EFI/Microsoft
+		mcopy -o -i "$E" "$OUT/stock/debian/shimx64.efi" ::/EFI/BOOT/BOOTX64.EFI
+		mcopy -i "$E" "$OUT/stock/debian/grubx64.efi" "$OUT/stock/debian/mmx64.efi" "$OUT/stock/debian/BOOTX64.CSV" ::/EFI/BOOT/
+		mcopy -i "$E" "$OUT/other-grub.cfg" ::/EFI/BOOT/grub.cfg
+	fi
 	others > "$OUT/$S-before.txt"
 	NEXT='Windows Boot Manager'
 	case $S in
 		other | secure-boot) NEXT+=$'\ndebian' ;;
+		removable) NEXT='Removable Debian' ;;
 		confirm-first) NEXT=$'-\n-\n-\n-\n-\n'$NEXT ;; # the starts before the install
 	esac
 	LOOP=$(sudo losetup -P -f --show "$DISK")
 	sudo mount "${LOOP}p1" "$MNT"
 	printf -- '-\n%s\n' "$NEXT" | sudo tee "$MNT/root/next" >/dev/null
-	if [ "$S" = secure-boot ]; then
+	if two_debians; then
 		echo "$MOK_PASSWORD" | sudo tee "$MNT/root/mok-password" >/dev/null
 		echo "--secure-boot B --mok-password-file /root/mok-password" | sudo tee "$MNT/root/install-args" >/dev/null
 		echo "$ROOT_PARTUUID" | sudo tee "$MNT/root/root-partuuid" >/dev/null
@@ -635,7 +649,7 @@ for S in "${SCENARIOS[@]}"; do
 	else
 		boot install "${direct[@]}"
 	fi
-	if [ "$S" = secure-boot ]; then
+	if two_debians; then
 		check "$S-0-refuses-to-guess-the-root" "two Debian systems on the disk, no --root-partuuid: $(get install REFUSAL)" \
 			grep -q '^exit [1-9].*refused: L7:.*--root-partuuid' <<<"$(get install REFUSAL)"
 	fi
@@ -654,7 +668,7 @@ for S in "${SCENARIOS[@]}"; do
 	check "$S-3-stock-packages-purged" "before: $(get install STOCK-BEFORE); after: $(get install STOCK-AFTER)" \
 		no_stock_packages "$(get install STOCK-AFTER)"
 	others > "$OUT/$S-after.txt"
-	if [ "$S" = own ] || [ "$S" = confirm-first ]; then
+	if [ "$S" = own ] || [ "$S" = removable ] || [ "$S" = confirm-first ]; then
 		grep -v '/EFI/debian/' "$OUT/$S-before.txt" > "$OUT/$S-want.txt"
 	else
 		cp "$OUT/$S-before.txt" "$OUT/$S-want.txt"
@@ -671,6 +685,11 @@ for S in "${SCENARIOS[@]}"; do
 		key_from_disk || rc=$?
 		check "$S-4b-key-from-disk" "switched off at the menu, then MokManager steps: exit $rc; the machine certificate is in shim's list" key_enrolled
 	fi
+	if [ "$S" = removable ]; then
+		rc=0
+		confirm_key || rc=$?
+		check "$S-4b-key-confirmed" "MokManager steps: exit $rc; the machine certificate is in shim's list" key_enrolled
+	fi
 	if [ "$S" = confirm-first ]; then
 		check "$S-4c-confirmed-key-used" "vintner status after the install: $(get install KEY); requests for MokManager: $(get install MOK-REQUEST)" key_kept
 	fi
@@ -686,19 +705,25 @@ for S in "${SCENARIOS[@]}"; do
 		windows=$(mtype -i "$R@@1M" ::/windows.txt 2>/dev/null | tr -d '\r' | awk 'NF' | tr -s ' ' | paste -sd' ')
 		check "$S-6-windows-still-boots" "a real Windows PE, through its own boot entry: $windows" \
 			grep -q 'Microsoft Windows.*UEFISecureBootEnabled REG_DWORD 0x1' <<<"$windows"
-	else
+	elif [ "$S" != removable ]; then
 		boot windows
 		check "$S-6-windows-still-boots" "through its own boot entry" ran_other windows windows
 	fi
-	boot back
-	check "$S-7-vintner-again" "$(vintner_evidence back)" ran_vintner back
-	if [ "$S" = secure-boot ]; then
+	if [ "$S" != removable ]; then
+		boot back
+		check "$S-7-vintner-again" "$(vintner_evidence back)" ran_vintner back
+	fi
+	if two_debians; then
 		boot debian
 		check "$S-8-other-debian-still-boots" "a real Debian, through its own boot entry: $(get debian OTHER-DEBIAN)" \
 			[ "$(get debian OTHER-DEBIAN)" = "root=$OTHER_UUID sb=1" ]
 	elif [ "$S" = other ]; then
 		boot debian
 		check "$S-8-other-debian-still-boots" "through its own boot entry" ran_other debian debian
+	fi
+	if [ "$S" = removable ]; then
+		boot back
+		check "$S-7-vintner-again" "$(vintner_evidence back)" ran_vintner back
 	fi
 	if [ "$S" = own ] || [ "$S" = secure-boot ]; then # docs/loader-update.md
 		check "$S-10-loader-up-to-date" "at shutdown, with the installed package: nothing to do" says back "the boot loader is up to date"
