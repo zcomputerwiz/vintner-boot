@@ -400,7 +400,7 @@ func TestOtherSystemOnTheESPKeepsBOOTX64(t *testing.T) {
 
 func TestDebianStockDirectoryIsNotAnotherSystem(t *testing.T) {
 	e := newEnv(t, "uefi")
-	os.MkdirAll(filepath.Join(e.esp, "EFI/debian"), 0o755)
+	debianLoader(t, e.esp, rootFS)
 	if _, err := Deploy(context.Background(), e.opts); err != nil {
 		t.Fatal(err)
 	}
@@ -544,10 +544,15 @@ func TestRemovableLoaderOfAnotherSystemIsLeftAlone(t *testing.T) {
 			os.MkdirAll(filepath.Join(esp, "EFI/BOOT"), 0o755)
 			os.WriteFile(filepath.Join(esp, "EFI/BOOT/BOOTX64.EFI"), []byte("some other loader"), 0o644)
 		}, "some other loader"},
-		{"Debian's stock loader is installed", func(esp string) {
-			os.MkdirAll(filepath.Join(esp, "EFI/debian"), 0o755)
+		{"the target's Debian loader beside another one", func(esp string) {
+			debianLoader(t, esp, rootFS)
 			os.MkdirAll(filepath.Join(esp, "EFI/BOOT"), 0o755)
-			os.WriteFile(filepath.Join(esp, "EFI/BOOT/BOOTX64.EFI"), []byte("debian shim"), 0o644)
+			os.WriteFile(filepath.Join(esp, "EFI/BOOT/BOOTX64.EFI"), []byte("some other loader"), 0o644)
+		}, "some other loader"},
+		{"Debian's stock loader is installed", func(esp string) {
+			debianLoader(t, esp, rootFS)
+			os.MkdirAll(filepath.Join(esp, "EFI/BOOT"), 0o755)
+			os.WriteFile(filepath.Join(esp, "EFI/BOOT/BOOTX64.EFI"), []byte("shim"), 0o644) // as in EFI/debian
 		}, string(payloadtest.Content(payload.SystemdBoot))},
 	}
 	for _, c := range cases {

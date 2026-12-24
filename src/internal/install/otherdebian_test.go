@@ -4,6 +4,7 @@ package install
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,5 +84,75 @@ func TestTheTargetsOwnDebianLoaderIsRemoved(t *testing.T) {
 				t.Error("the removable path was not taken over")
 			}
 		})
+	}
+}
+
+// An unsigned GRUB has no grub.cfg on the ESP and names no filesystem: the path in the
+// image starts with a partition number.
+func TestADebianLoaderWithoutAGrubCfgStaysUnlessItIsTheTargets(t *testing.T) {
+	const image = "GRUB (,gpt3)/boot/grub"
+	for name, c := range map[string]struct {
+		core string // the target's /boot/grub/x86_64-efi/core.efi
+		cfg  string // \EFI\debian\grub.cfg
+		own  bool
+	}{
+		"a new system":                       {},
+		"a system with another GRUB":         {core: "GRUB (,gpt5)/boot/grub"},
+		"a grub.cfg that names no one":       {cfg: "configfile /grub/grub.cfg\n"},
+		"the target's":                       {core: image, own: true},
+		"the target's, with a mute grub.cfg": {core: image, cfg: "configfile /grub/grub.cfg\n", own: true},
+	} {
+		for _, variables := range []bool{true, false} { // false: the installer was started in BIOS mode
+			t.Run(fmt.Sprintf("%s, UEFI variables %v", name, variables), func(t *testing.T) {
+				e, sr, f, log := fullEnv(t, "uefi")
+				sr.installed = []string{"shim-signed"}
+				hidden := false // the packages were purged where their scripts cannot see the ESP
+				os.MkdirAll(filepath.Join(e.target, "boot/efi"), 0o755)
+				f.Runner = runnerFunc(func(ctx context.Context, name string, args ...string) ([]byte, error) {
+					if name == "unshare" {
+						hidden = true
+						return nil, nil
+					}
+					return sr.Run(ctx, name, args...)
+				})
+				if variables {
+					f.Options.EFIVarDir = efivarEnv(t, e)
+				}
+				grub, removable := filepath.Join(e.esp, "EFI/debian/grubx64.efi"), filepath.Join(e.esp, "EFI/BOOT/BOOTX64.EFI")
+				write := func(file, content string) {
+					if content == "" {
+						return
+					}
+					os.MkdirAll(filepath.Dir(file), 0o755)
+					if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				write(grub, image)
+				write(removable, image)
+				write(filepath.Join(e.esp, "EFI/debian/grub.cfg"), c.cfg)
+				write(filepath.Join(e.target, "boot/grub/x86_64-efi/core.efi"), c.core)
+				res, err := Install(context.Background(), f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if c.own {
+					if exists(filepath.Dir(grub)) || string(read(t, removable)) == image || res.NotStarted != "" || hidden || len(sr.apt) != 1 {
+						t.Errorf("the target's own stock loader was not replaced:\n%s", log)
+					}
+					return
+				}
+				if !exists(grub) || string(read(t, grub)) != image || string(read(t, removable)) != image {
+					t.Errorf("another Debian's start files were changed:\n%s", log)
+				}
+				// Without variables nothing starts vintner through UEFI, and the packages stay.
+				if hidden != variables || len(sr.apt) != 0 {
+					t.Errorf("purged with the ESP hidden: %v, in its sight: %v", hidden, sr.apt)
+				}
+				if started := res.NotStarted == ""; started != variables {
+					t.Errorf("NotStarted = %q", res.NotStarted)
+				}
+			})
+		}
 	}
 }

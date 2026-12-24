@@ -202,8 +202,7 @@ func TestAFailureBeforePublishingLeavesBootingAsItWas(t *testing.T) {
 func TestInstallRemovesTheStockLoader(t *testing.T) {
 	e, sr, f, _ := fullEnv(t, "both")
 	sr.installed = []string{"grub-pc", "shim-signed"}
-	os.MkdirAll(filepath.Join(e.esp, "EFI/debian"), 0o755)
-	os.WriteFile(filepath.Join(e.esp, "EFI/debian/shimx64.efi"), []byte("shim"), 0o644)
+	debianLoader(t, e.esp, rootFS)
 	if _, err := Install(context.Background(), f); err != nil {
 		t.Fatal(err)
 	}

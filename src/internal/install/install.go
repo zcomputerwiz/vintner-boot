@@ -149,7 +149,7 @@ var (
 	machineIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	// Directories of the ESP that are not another operating system's: the removable
 	// path, vintner's own, and Debian's stock loader, which the installer removes
-	// unless otherDebian says that it is another Debian's.
+	// unless otherDebian says that it is or may be another Debian's.
 	ownESPDirs = map[string]bool{"boot": true, "vintner": true, "debian": true}
 )
 
@@ -765,11 +765,11 @@ func (d *deployer) cutoverESP() error {
 		return d.fail("ESP", err)
 	}
 	if !other {
-		id, err := otherDebian(d.ESPDir, d.TargetDir, d.Layout.RootUUID)
+		why, err := otherDebian(d.ESPDir, d.TargetDir, d.Layout.RootUUID)
 		if err != nil {
 			return d.fail("ESP", err)
 		}
-		other = id != ""
+		other = why != ""
 	}
 	if other {
 		fmt.Fprintln(d.Log, "  another operating system uses the ESP: the removable path EFI/BOOT/BOOTX64.EFI is left alone")
@@ -780,7 +780,7 @@ func (d *deployer) cutoverESP() error {
 		return d.fail("ESP", err)
 	}
 	if !ok {
-		fmt.Fprintln(d.Log, "  EFI/BOOT/BOOTX64.EFI holds a loader that is not vintner's or Debian's: left alone")
+		fmt.Fprintln(d.Log, "  EFI/BOOT/BOOTX64.EFI holds a loader that is not known to be vintner's or this system's: left alone")
 		return nil
 	}
 	if err := d.mkdir(d.ESPDir, "EFI/BOOT"); err != nil {
@@ -983,9 +983,10 @@ func checkWritable(dir string) error {
 }
 
 // removableOverwritable says whether EFI/BOOT/BOOTX64.EFI may be replaced: it is
-// absent, it already is vintner's loader, or Debian's stock loader is installed
-// (its removable copy, which the installer removes anyway). Another loader that
-// lives only in the removable path is left alone.
+// absent, it already is vintner's loader, or it is the copy that the target's own
+// grub-install made: the same as a file in the target's \EFI\debian (its shim) or as
+// the target's core.efi (an unsigned GRUB). The caller has asked otherDebian first, so
+// a \EFI\debian here is the target's. Any other loader is left alone.
 func (d *deployer) removableOverwritable() (bool, error) {
 	cur, err := os.ReadFile(filepath.Join(d.ESPDir, "EFI", "BOOT", "BOOTX64.EFI"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -997,12 +998,23 @@ func (d *deployer) removableOverwritable() (bool, error) {
 	if sum(cur) == d.espWant(d.removableFiles()[0].payload) {
 		return true, nil
 	}
-	ents, err := os.ReadDir(filepath.Join(d.ESPDir, "EFI"))
-	if err != nil {
+	if same, err := isTargetsCoreEFI(d.TargetDir, cur); err != nil || same {
+		return same, err
+	}
+	dir := filepath.Join(d.ESPDir, "EFI", "debian")
+	files, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
-	for _, e := range ents {
-		if e.IsDir() && strings.EqualFold(e.Name(), "debian") {
+	for _, f := range files {
+		if !f.Type().IsRegular() {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		if err != nil {
+			return false, err
+		}
+		if bytes.Equal(b, cur) {
 			return true, nil
 		}
 	}
