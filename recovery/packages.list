@@ -3,6 +3,10 @@
 busybox-static
 systemd-boot-efi
 systemd-ukify
+# The keyboard layouts, compiled by recovery/build-keymaps.sh; none of the three is in the image.
+console-setup
+kbd
+xkb-data
 # Storage tools for LUKS, LVM and md roots and ext4 repair, and their libraries.
 # build.sh copies each tool's shared-library closure and fails on a missing one.
 libc6

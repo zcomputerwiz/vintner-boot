@@ -653,3 +653,19 @@ func TestResumeWithoutATierRefusesWhenSecureBootIsOn(t *testing.T) {
 		t.Error("the stock loader was purged")
 	}
 }
+
+func TestInstallLeavesTheKeyboardLayoutForRecovery(t *testing.T) {
+	e, _, f, _ := fullEnv(t, "both")
+	if err := os.MkdirAll(filepath.Join(e.target, "etc/default"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.target, "etc/default/keyboard"), []byte("XKBLAYOUT=\"de\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Install(context.Background(), f); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(read(t, filepath.Join(e.bs, "vintner/state/recovery-keymap"))); got != "de\n" {
+		t.Errorf("recovery-keymap is %q", got)
+	}
+}

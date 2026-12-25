@@ -110,6 +110,21 @@ if [ -z "$spec" ]; then
 		echo "root from the manifest on boot storage: $spec"
 	fi
 fi
+# The keyboard layout, before a passphrase is asked for: vintner.keymap= on the command
+# line, else what the installed system left on its boot storage (docs/recovery-update.md).
+keymap=$(arg keymap)
+if [ -z "$keymap" ]; then
+	d=$bsdev
+	if [ -z "$d" ]; then
+		r=$(manifest_root 2>/dev/null)
+		[ -n "$r" ] && d=${r#* }
+	fi
+	if [ -n "$d" ] && mount -t vfat -o ro "$d" /mnt/bs 2>/dev/null; then
+		[ -f /mnt/bs/vintner/state/recovery-keymap ] && read -r keymap < /mnt/bs/vintner/state/recovery-keymap
+		umount /mnt/bs
+	fi
+fi
+[ -n "$keymap" ] && keymap "$keymap"
 if [ -n "$spec" ]; then
 	root=failed
 	activate
@@ -120,7 +135,7 @@ if [ -n "$spec" ]; then
 		for d in $(awk 'NR > 2 {print "/dev/" $4}' /proc/partitions); do
 			cryptsetup isLuks "$d" 2>/dev/null || continue
 			n=$((n + 1))
-			pw=$(ask "Passphrase for $d (empty to skip): ")
+			pw=$(ask "Passphrase for $d (keyboard: $(cat /run/vintner/keymap 2>/dev/null || echo us); empty to skip): ")
 			[ -n "$pw" ] && printf '%s' "$pw" | cryptsetup open --readonly --key-file=- "$d" "luks$n"
 		done
 		activate
@@ -189,6 +204,7 @@ if [ "$(arg recovery_test)" = 1 ]; then
 fi
 
 echo "root: $root (read-only: $ro)  logs: $logs"
+keymap
 # One shell on the screen and one on ttyS0, each respawned.
 for t in tty1 ttyS0; do
 	# setsid -c takes stdin as the controlling tty; cttyhack would pick the last console.

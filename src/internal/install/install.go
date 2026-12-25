@@ -34,6 +34,7 @@ import (
 	"github.com/zcomputerwiz/vintner-boot/src/internal/manifest"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/payload"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/publish"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/recoveryupdate"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/secureboot"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/variants"
 )
@@ -381,6 +382,12 @@ func (d *deployer) stage(ctx context.Context) error {
 	}
 	if err := d.writeManifest(machineID, recVersion); err != nil {
 		return err
+	}
+	// What the installed system does at every shutdown from now on (docs/recovery-update.md).
+	if k, err := recoveryupdate.UpdateKeymap(d.BootStorageDir, filepath.Join(d.TargetDir, filepath.FromSlash(recoveryupdate.KeyboardFile))); err != nil {
+		return d.fail("recovery", fmt.Errorf("the keyboard layout: %w", err))
+	} else if k != "" {
+		d.rec("wrote %s on boot storage: recovery uses the keyboard layout %s", recoveryupdate.KeymapFile, k)
 	}
 	if d.uefi {
 		if err := d.stageESP(ctx); err != nil {

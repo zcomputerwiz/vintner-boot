@@ -35,8 +35,9 @@ func runRecoveryUpdate(args []string, stdout, stderr io.Writer) int {
 	efivars := fs.String("efivars", efivar.DefaultDir, "the efivarfs directory")
 	payloads := fs.String("payload-dir", payload.DefaultDir, "the payloads of vintner-platform")
 	sbDir := fs.String("secureboot-dir", "/etc/vintner/secureboot", "the machine key set")
-	atShutdown := new(bool)
+	atShutdown, keyboard := new(bool), new(string)
 	if sub == "stage" {
+		keyboard = fs.String("keyboard-file", recoveryupdate.KeyboardFile, "the system's keyboard setting, whose layout recovery gets")
 		atShutdown = fs.Bool("at-shutdown", false, "do nothing unless the system is shutting down (for vintner-recovery-update.service)")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
@@ -76,6 +77,12 @@ func runRecoveryUpdate(args []string, stdout, stderr io.Writer) int {
 	}
 	var msg string
 	if sub == "stage" {
+		// Not worth missing an update for.
+		if k, err := recoveryupdate.UpdateKeymap(dir, *keyboard); err != nil {
+			fmt.Fprintf(stderr, "vintner recovery-update stage: the keyboard layout for recovery: %v\n", err)
+		} else if k != "" {
+			fmt.Fprintf(stdout, "vintner recovery-update: recovery uses the keyboard layout %s now\n", k)
+		}
 		step, end := updateProgress("recovery", recoveryupdate.Steps)
 		o.Progress = step
 		msg, err = recoveryupdate.Stage(context.Background(), o, m)

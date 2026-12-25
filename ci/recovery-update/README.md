@@ -7,7 +7,9 @@ The newer package is the package under test with another recovery version (`ci/l
 | Row | What must happen |
 |---|---|
 | 1 | Somebody asked for recovery at the next boot: the shutdown leaves the images alone. The service was started by the boot |
+| 1a | The keyboard layout, which was set after the install, is on boot storage since that shutdown |
 | 2 | The installed recovery A starts |
+| 2b | It uses that layout |
 | 2a | On a battery at 7 % the update waits, and recovery A is byte for byte the same |
 | 3 | A reset in the middle of the update (UEFI: the new image is in place and not recorded; BIOS: slot A is missing); the backup is byte for byte the same |
 | 4 | The next shutdown finishes it, and the backup is still the same |
