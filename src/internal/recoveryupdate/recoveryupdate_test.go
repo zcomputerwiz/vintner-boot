@@ -456,3 +456,51 @@ func TestRecordStartOutsideARecoveryImage(t *testing.T) {
 		t.Error("something was written")
 	}
 }
+
+func TestKeymap(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "keyboard")
+	if k, err := Keymap(f); k != "" || err != nil {
+		t.Errorf("no file: %q, %v", k, err)
+	}
+	for content, want := range map[string]string{
+		"# KEYBOARD CONFIGURATION FILE\n\nXKBMODEL=\"pc105\"\nXKBLAYOUT=\"de\"\nXKBVARIANT=\"\"\nXKBOPTIONS=\"\"\n": "de",
+		"XKBLAYOUT=de\nXKBVARIANT='nodeadkeys'\n":         "de-nodeadkeys",
+		"XKBLAYOUT=\"us,ru\"\nXKBVARIANT=\",phonetic\"\n": "us,ru-phonetic",
+		"XKBLAYOUT=\"us,ru\"\n":                           "us,ru",
+		"#XKBLAYOUT=\"de\"\n":                             "",
+		"XKBLAYOUT=\"\"\n":                                "",
+		"XKBLAYOUT=\"../x,fr $(reboot)\"\n":               "",
+	} {
+		if err := os.WriteFile(f, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if k, err := Keymap(f); k != want || err != nil {
+			t.Errorf("%q: %q, %v; want %q", content, k, err, want)
+		}
+	}
+}
+
+func TestUpdateKeymapFollowsTheSetting(t *testing.T) {
+	dir, f := t.TempDir(), filepath.Join(t.TempDir(), "keyboard")
+	on := filepath.Join(dir, filepath.FromSlash(KeymapFile))
+	if err := os.MkdirAll(filepath.Dir(on), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ set, changed, have string }{
+		{"XKBLAYOUT=de\n", "de", "de\n"},
+		{"XKBLAYOUT=de\n", "", "de\n"},
+		{"XKBLAYOUT=fr\n", "fr", "fr\n"},
+		{"", "", "fr\n"}, // no setting: the last one known stays
+	} {
+		if err := os.WriteFile(f, []byte(step.set), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := UpdateKeymap(dir, f)
+		if err != nil || got != step.changed {
+			t.Errorf("%q: %q, %v; want %q", step.set, got, err, step.changed)
+		}
+		if b, _ := os.ReadFile(on); string(b) != step.have {
+			t.Errorf("%q: boot storage has %q, want %q", step.set, b, step.have)
+		}
+	}
+}

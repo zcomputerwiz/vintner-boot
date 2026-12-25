@@ -3,7 +3,7 @@
 # packages, independent of any installed system (architecture §4, R06):
 # recovery/out/{vmlinuz,initrd.img,vintner-recovery-a.efi,vintner-recovery-b.efi}.
 # Needs: curl, xz, dpkg-deb, cpio, kmod (depmod, modprobe), binutils (objdump),
-# python3 with pefile, go (for the vintner binary inside the image). No root.
+# perl, python3 with pefile, go (for the vintner binary inside the image). No root.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -125,6 +125,9 @@ else
 	(cd src && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w" -o "../$INITRD/usr/sbin/vintner" ./cmd/vintner)
 	echo "vintner $REV ($(go version | cut -d' ' -f3))" >> "$OUT/versions.txt"
 	install -m 0755 recovery/initramfs/init "$INITRD/init"
+	install -m 0755 recovery/initramfs/keymap "$INITRD/usr/sbin/keymap"
+	bash recovery/build-keymaps.sh "$ROOT" "$INITRD/etc/vintner"
+	echo "keyboard layouts: $(wc -l < "$INITRD/etc/vintner/keymaps.list")" >> "$OUT/versions.txt"
 	grep -v '^#' recovery/initramfs/modules.list > "$INITRD/etc/vintner/modules"
 	cp "$ROOT/usr/lib/modules/$ABI"/modules.{order,builtin,builtin.modinfo} "$INITRD/lib/modules/$ABI/"
 	while read -r m; do

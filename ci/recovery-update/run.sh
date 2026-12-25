@@ -127,6 +127,8 @@ while :; do
 done
 EOF
 sudo chmod 0755 "$MNT/usr/local/bin/watch-update"
+# Somebody sets a German keyboard after the install. The recovery images get to know it.
+printf 'XKBMODEL="pc105"\nXKBLAYOUT="de"\nXKBVARIANT="nodeadkeys"\n' | sudo tee "$MNT/etc/default/keyboard" >/dev/null
 # A login prompt that starts on the console cuts off everyone who writes to it.
 sudo ln -sf /dev/null "$MNT/etc/systemd/system/serial-getty@ttyS0.service"
 sudo sed -i 's/^After=.*/& vintner-recovery-update.service/' "$MNT/etc/systemd/system/vintner-lifecycle-report.service"
@@ -186,15 +188,19 @@ check() { # id evidence command...
 	"$@" || { status=FAIL; FAILED=$((FAILED + 1)); }
 	printf '%s\t%s\t%s\n' "$FIRMWARE-$id" "$status" "$evidence" | tee -a "$ROWS"
 }
-line() { grep -aoE 'vintner recovery-update: .*' "$LOG" | head -n 1 || true; }
+line() { grep -aoE 'vintner recovery-update: .*' "$LOG" | grep -v 'keyboard layout' | head -n 1 || true; }
 
 # 1. Somebody asks for the recovery image: it is not replaced under their hands.
 prepare ask
 boot
 r1() { os_booted && grep -aqx 'SERVICE: active' "$LOG" && versions "$V1" "$V1" && says "not now: the next boot is meant for the recovery image"; }
 check 1-not-while-asked-for "$(line)" r1
+keymap() { mtype -i "$BS" ::/vintner/state/recovery-keymap 2>/dev/null || true; }
+r1a() { says "recovery uses the keyboard layout de-nodeadkeys now" && [ "$(keymap)" = de-nodeadkeys ]; }
+check 1a-keyboard-layout-passed-on "on boot storage: $(keymap)" r1a
 boot
 check 2-installed-recovery-starts "recovery A, version $V1" recovery_ran a "$V1"
+check 2b-recovery-uses-the-layout "$(grep -a '^keyboard: ' "$LOG" | head -n 1)" grep -aqx "keyboard: de-nodeadkeys" "$LOG"
 
 # 2. The update, cut by a reset at its most delicate step, and finished later.
 B_BEFORE=$(slot_sum b)

@@ -1,0 +1,35 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# keymap NAMES: sets the keyboard layout of the screen (the serial console has none).
+# NAMES is a layout as in /etc/default/keyboard: de, de-nodeadkeys, or a list: us,ru.
+# keymap -l: lists the layouts. See recovery/BUILDING.md.
+d=/etc/vintner
+set -f
+case $1 in
+	'')
+		echo "keyboard: $(cat /run/vintner/keymap 2>/dev/null || echo us). Change it with: keymap NAME   Names: keymap -l"
+		exit 0
+		;;
+	-l)
+		cut -d' ' -f1 $d/keymaps.list | tr '\n' ' '
+		echo
+		exit 0
+		;;
+esac
+# The first layout of the list. One without Latin letters has the US one in front, so
+# "us,ru" is ru, which has both.
+pick='' both=''
+for n in $(echo "$1" | tr ',' ' '); do
+	case $n in *[!A-Za-z0-9_-]*) continue ;; esac
+	l=$(grep "^$n\( \|\$\)" $d/keymaps.list)
+	# A variant that is not here: the layout without it.
+	[ -n "$l" ] || l=$(grep "^${n%%-*}\( \|\$\)" $d/keymaps.list)
+	[ -n "$l" ] || continue
+	case $l in *' us+') b=1 ;; *) b='' ;; esac
+	if [ -z "$pick" ] || { [ "$pick" = us ] && [ -n "$b" ]; }; then pick=${l%% *} both=$b; fi
+done
+[ -n "$pick" ] || { echo "keyboard: no layout $1 here" >&2; exit 1; }
+tar -xJOf $d/keymaps.tar.xz "$pick" | loadkmap || exit 1
+mkdir -p /run/vintner
+echo "$pick${both:+ (starts as us; Alt+Shift switches)}" > /run/vintner/keymap
+echo "keyboard: $(cat /run/vintner/keymap)"

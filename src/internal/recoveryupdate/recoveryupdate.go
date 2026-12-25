@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/zcomputerwiz/vintner-boot/src/internal/atomicfile"
@@ -118,6 +119,60 @@ func (o *Options) started(version string) bool {
 		}
 	}
 	return false
+}
+
+// KeyboardFile is Debian's keyboard setting.
+const KeyboardFile = "/etc/default/keyboard"
+
+// KeymapFile is where, on boot storage, a recovery image finds the keyboard layout.
+// It needs it for the passphrase of an encrypted root, so before it can read KeyboardFile.
+const KeymapFile = stateDir + "/recovery-keymap"
+
+// Keymap is the keyboard layout that a file like KeyboardFile sets, as
+// recovery/initramfs/keymap takes it: LAYOUT or LAYOUT-VARIANT, with commas between
+// several. It is "" when the file is missing or sets none.
+func Keymap(file string) (string, error) {
+	b, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	set := map[string]string{}
+	for _, l := range strings.Split(string(b), "\n") { // shell assignments
+		if k, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok {
+			set[k] = strings.Trim(v, `"' `)
+		}
+	}
+	layouts, variants := strings.Split(set["XKBLAYOUT"], ","), strings.Split(set["XKBVARIANT"], ",")
+	var names []string
+	for i, n := range layouts {
+		n = strings.TrimSpace(n)
+		if i < len(variants) && strings.TrimSpace(variants[i]) != "" {
+			n += "-" + strings.TrimSpace(variants[i])
+		}
+		if keymapRe.MatchString(n) {
+			names = append(names, n)
+		}
+	}
+	return strings.Join(names, ","), nil
+}
+
+var keymapRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
+// UpdateKeymap leaves the keyboard layout that keyboardFile sets on boot storage. It
+// returns the layout when it changed, and "" when there is nothing to do.
+func UpdateKeymap(bootStorage, keyboardFile string) (string, error) {
+	k, err := Keymap(keyboardFile)
+	if err != nil || k == "" {
+		return "", err
+	}
+	p := filepath.Join(bootStorage, filepath.FromSlash(KeymapFile))
+	if have, err := os.ReadFile(p); err == nil && string(have) == k+"\n" {
+		return "", nil
+	}
+	return k, atomicfile.Write(p, []byte(k+"\n"), 0o644)
 }
 
 func (o *Options) version() (string, error) {

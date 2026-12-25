@@ -22,6 +22,12 @@ The version of a recovery image is the build date and a hash of what is in it. T
 - **Power cuts.** The other slot is untouched at every step. The next shutdown finishes the update. Until then `vintner reconcile` and the health report can call the slot invalid, because its record is written last.
 - **Settings.** The title and the kernel options that the product chose at install (`--recovery-title`, `--recovery-cmdline-a`, `--recovery-cmdline-b`) are taken over from the slot, or from the other one when the slot is damaged. In Secure Boot tiers A and B they are taken only from an image that the machine key signed, because boot storage is not protected and the new image gets signed. Both images are signed with the machine key, so nothing has to be confirmed again.
 
+## The keyboard layout
+
+Recovery needs the keyboard layout when it asks for the passphrase of an encrypted root, and it cannot read the system's settings before that. So `vintner install`, and then `vintner recovery-update stage` at every shutdown, copy the layout of `/etc/default/keyboard` (`XKBLAYOUT`, `XKBVARIANT`) to `/vintner/state/recovery-keymap` on boot storage when it differs. It is only a name; the layouts themselves are in the recovery image. A product that keeps its keyboard setting elsewhere has to write that file too, as Debian's own tools do, or set `vintner.keymap=` ([`recovery/BUILDING.md`](../recovery/BUILDING.md)).
+
+Boot storage is not protected, so somebody with access to the disk can change the name. That gives them another layout, and nothing else. Recovery images built before this feature do not read the file.
+
 ## When it does nothing
 
 It says why, and tries again at the next shutdown:

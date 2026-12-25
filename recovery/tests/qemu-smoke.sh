@@ -4,7 +4,8 @@
 # a root disk, and checks it reports the root mounted read-only, leaves the root
 # byte-identical and writes logs to boot storage. Without vintner.root= it takes
 # the root from the manifest on boot storage. Then it builds LVM-on-LUKS and
-# md RAID1 roots with the recovery shell and checks those the same way. No root
+# md RAID1 roots with the recovery shell and checks those the same way, also with
+# the passphrase typed on a keyboard with another layout than the US one. No root
 # needed.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -105,11 +106,13 @@ check root-unchanged "$(sha256sum < "$T/root.img")" "^${ROOT_SUM%% *}"
 # disks itself. ttyS0 is a pair of FIFOs that this script reads and writes.
 serial() { # name cmdline disks...: boots under SeaBIOS in the background
 	local name=$1 cmdline=$2 d
+	# shellcheck disable=SC2086 # QEMU_EXTRA is several words
 	shift 2
-	rm -f "$T/$name".{in,out}
-	mkfifo "$T/$name.in" "$T/$name.out"
-	local q=(qemu-system-x86_64 -machine "q35,accel=$ACCEL" -m 1024 -nodefaults -display none -monitor none
-		-serial "pipe:$T/$name" -no-reboot -kernel "$OUT/vmlinuz" -initrd "$OUT/initrd.img" -append "$cmdline")
+	rm -f "$T/$name".{in,out} "$T/$name-keys".{in,out}
+	mkfifo "$T/$name.in" "$T/$name.out" "$T/$name-keys.in"
+	ln -s /dev/null "$T/$name-keys.out"
+	local q=(qemu-system-x86_64 -machine "q35,accel=$ACCEL" -m 1024 -nodefaults -display none -monitor "pipe:$T/$name-keys"
+		${QEMU_EXTRA:+$QEMU_EXTRA} -vga std -serial "pipe:$T/$name" -no-reboot -kernel "$OUT/vmlinuz" -initrd "$OUT/initrd.img" -append "$cmdline")
 	for d in "$@"; do q+=(-drive "file=$d,format=raw,if=virtio"); done
 	timeout 600 "${q[@]}" </dev/null >/dev/null 2>&1 &
 	cat "$T/$name.out" > "$T/$name.log" &
@@ -122,17 +125,31 @@ await() { # name pattern: waits up to 5 minutes for pattern on ttyS0
 	echo "$1: timed out waiting for '$2'" >&2
 	return 1
 }
+press() { # name key...: QEMU's names of keys, which are those of the US layout
+	local name=$1 k
+	shift
+	for k; do
+		echo "sendkey $k" > "$T/$name-keys.in"
+		sleep 0.3
+	done
+}
 say() { printf '%s\n' "$2" > "$T/$1.in"; }
 result() { tr -d '\r' < "$T/$1.log" | grep -ao -m1 'VINTNER-RECOVERY-TEST .*' | sed 's/^VINTNER-RECOVERY-TEST //' || echo "no result"; }
 
 LVM_UUID=2b7c1e9a-5d34-4f6e-8a21-c0d9e8f7a6b5
 MD_UUID=9e8d7c6b-5a49-4382-a1b0-c9d8e7f6a5b4
+# Two more passphrases, for the keyboard layouts: "Zy@" and an a with two dots; "a" and the
+# Cyrillic letter on the Q key. Octal, because the serial shell is no place for UTF-8.
+DE_PW='Zy@\303\244'
+RU_PW='a\320\271'
 truncate -s 128M "$T/luks.img" "$T/md1.img" "$T/md2.img"
 serial provision "console=ttyS0" "$T/luks.img" "$T/md1.img" "$T/md2.img"
 await provision 'root: absent'
 # The quoted markers keep the echoed command line from matching. The shell runs
 # busybox applets before PATH, and busybox has its own mke2fs.
 say provision "printf pw | cryptsetup luksFormat -q --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file=- /dev/vda \
+&& printf pw > /k && printf '$DE_PW' > /k1 && printf '$RU_PW' > /k2 \
+&& for k in /k1 /k2; do cryptsetup luksAddKey -q --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file=/k /dev/vda \$k || break; done \
 && printf pw | cryptsetup open --key-file=- /dev/vda c && lvm pvcreate -q /dev/mapper/c && lvm vgcreate -q vg /dev/mapper/c \
 && lvm lvcreate -q -y -L 32m -n root vg && /usr/sbin/mke2fs -q -t ext4 -U $LVM_UUID /dev/mapper/vg-root \
 && mdadm --create /dev/md0 --run -q --level=1 --raid-devices=2 --metadata=1.2 /dev/vdb /dev/vdc \
@@ -147,6 +164,30 @@ await lvm-luks 'Passphrase for /dev/vda' && say lvm-luks pw
 await lvm-luks 'VINTNER-RECOVERY-TEST' || true
 wait
 check lvm-on-luks "$(result lvm-luks)" '^root=mounted ro=yes '
+
+# The same root, with the passphrase typed on the machine's keyboard. The layout comes
+# from boot storage, where the installed system leaves it.
+keyboard() { # name keymap cmdline keys...
+	local name=$1 keymap=$2 cmdline=$3 off
+	shift 3
+	bs_with "$T/bs-$name.img" "$(manifest 1 "$LVM_UUID")" "$(manifest 2 "$LVM_UUID")"
+	off=$(($(sfdisk -J "$T/bs-$name.img" | python3 -c 'import json,sys; print(json.load(sys.stdin)["partitiontable"]["partitions"][0]["start"])') * 512))
+	echo "$keymap" | mcopy -i "$T/bs-$name.img@@$off" - ::/vintner/state/recovery-keymap
+	serial "$name" "$TEST $cmdline" "$T/luks.img" "$T/bs-$name.img"
+	await "$name" 'Passphrase for /dev/vda' && sleep 1 && press "$name" "$@"
+	await "$name" 'VINTNER-RECOVERY-TEST' || true
+	wait
+}
+GERMAN=(shift-y z alt_r-q apostrophe ret) # what a German types for Zy@ and the a with dots
+keyboard keymap-de de "" "${GERMAN[@]}"
+check keymap-de "$(result keymap-de)" '^root=mounted ro=yes '
+# The command line comes first; a layout that is not there leaves the US one.
+keyboard keymap-unknown de vintner.keymap=zz "${GERMAN[@]}"
+check keymap-unknown "$(result keymap-unknown) $(tr -d '\r' < "$T/keymap-unknown.log" | grep -ao -m1 'keyboard: no layout zz here')" '^root=failed .*no layout zz here$'
+# Starts with US letters, and Alt+Shift switches. On a USB keyboard, for a change.
+QEMU_EXTRA="-device qemu-xhci -device usb-kbd" keyboard keymap-ru us,ru "" a alt-shift q ret
+check keymap-ru "$(result keymap-ru)" '^root=mounted ro=yes '
+
 serial md "$TEST vintner.root=UUID=$MD_UUID" "$T/md1.img" "$T/md2.img"
 await md 'VINTNER-RECOVERY-TEST' || true
 wait
