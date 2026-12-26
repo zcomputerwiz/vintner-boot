@@ -25,6 +25,7 @@ The packages get a version that grows with every commit, so `apt` offers a newer
 | `/usr/lib/systemd/system/vintner-bless.service` | blesses the boot after `boot-complete.target`; enabled for `basic.target`, not started by the postinst |
 | `/usr/lib/systemd/system/vintner-loader-update.service` | updates the boot loader at shutdown, with one trial boot (on BIOS only when `/etc/vintner/bios-loader-update` exists) ([`loader-update.md`](loader-update.md)); enabled for `basic.target`, started by the postinst after a good boot |
 | `/usr/lib/systemd/system/vintner-recovery-update.service` | updates the recovery images on boot storage at shutdown ([`recovery-update.md`](recovery-update.md)); enabled for `basic.target`, started by the postinst after a good boot |
+| `/usr/lib/systemd/system/vintner-update-boot.service` | gives a boot that only installs updates its try back ([`update-boots.md`](update-boots.md)); enabled for `system-update.target`, not started by the postinst |
 | `/etc/systemd/system/systemd-bless-boot.service`, `.../systemd-boot-update.service` | symlinks to `/dev/null` (masks) |
 | `/etc/kernel/install.conf` | `layout=other` |
 | `/usr/share/plymouth/themes/vintner-bgrt/` | the theme |

@@ -1,0 +1,27 @@
+# Gives a boot that only installs updates its try back (docs/update-boots.md).
+# systemd's offline update mode (system-update.target, systemd.offline-updates(7))
+# never reaches boot-complete.target, so vintner-bless.service does not run, and
+# without this unit every update would cost the image one of its tries. The image
+# is not marked GOOD: that takes an ordinary boot.
+[Unit]
+Description=Give the update boot its vintner try back
+DefaultDependencies=no
+Requires=sysinit.target
+After=sysinit.target
+# Before every update service that follows systemd.offline-updates(7).
+Wants=system-update-pre.target
+Before=system-update-pre.target system-update.target shutdown.target
+Conflicts=shutdown.target
+RequiresMountsFor=/var/lib/vintner
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/vintner bless --update-boot
+# An update must not wait for ever for a boot storage that does not answer.
+TimeoutStartSec=60
+StandardOutput=journal+console
+PrivateMounts=yes
+
+[Install]
+WantedBy=system-update.target

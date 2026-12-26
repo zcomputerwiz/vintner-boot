@@ -11,3 +11,5 @@ vintner-core: systemd-service-file-refers-to-unusual-wantedby-target basic.targe
 # The trial of a new boot loader can be a start that never reaches multi-user.target.
 vintner-core: systemd-service-file-refers-to-unusual-wantedby-target basic.target [usr/lib/systemd/system/vintner-loader-update.service]
 vintner-core: systemd-service-file-refers-to-unusual-wantedby-target basic.target [usr/lib/systemd/system/vintner-recovery-update.service]
+# systemd.offline-updates(7) tells services that install updates to be wanted by it.
+vintner-core: systemd-service-file-refers-to-unusual-wantedby-target system-update.target [usr/lib/systemd/system/vintner-update-boot.service]

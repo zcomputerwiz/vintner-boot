@@ -239,6 +239,27 @@ func rearm(dir, stem string, tries int, ext string) error {
 	return RenameSync(filepath.Join(dir, match), filepath.Join(dir, newName))
 }
 
+// Refund finds the rename that gives an entry the try of this boot back. counted
+// is the file name in LoaderBootCountPath, which has the try taken off already:
+// vintner-os-3+2-1.efi goes back to vintner-os-3+3-0.efi. Both names are "" when
+// there is nothing to give back: the file no longer has that name (the try is back
+// already, or the image was re-armed), or the loader took no try. That is so for an
+// image without a try left, where systemd-boot only counts up: it has more boots
+// behind it than tries.
+func Refund(dir, counted string, tries int) (from, to string, err error) {
+	e, ok := ParseAny(counted)
+	if !ok || !e.Counted || e.Done < 1 || e.Left >= tries || (e.Left == 0 && e.Done > tries) {
+		return "", "", nil
+	}
+	name, err := find(dir, e.Stem, e.ext())
+	if err != nil || !strings.EqualFold(name, counted) {
+		return "", "", err
+	}
+	e.Left++
+	e.Done--
+	return name, e.Name(), nil
+}
+
 func SetBad(dir, stem string) error { return setBad(dir, stem, extEFI) }
 
 // SetBadConf is SetBad for a Type #1 entry in dir (ADR-0004).

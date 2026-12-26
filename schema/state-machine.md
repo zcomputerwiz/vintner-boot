@@ -26,6 +26,8 @@ This document defines the states of an ordinary boot image and the transitions b
 
 The boot loader decrements the counter itself on every boot of a counted image. Userspace never decrements.
 
+A boot that only installs updates (`system-update.target`) is no transition: `vintner bless --update-boot` gives the try of that boot back to a `TRYING` or `GOOD` image, once between two good boots, and leaves the manifest alone ([update-boots.md](../docs/update-boots.md)).
+
 ## Reconciliation
 
 The publisher and the health service compare the manifest with boot storage before they do anything else, and repair what an interrupted run left behind:

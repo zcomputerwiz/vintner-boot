@@ -34,6 +34,7 @@ func cmdBless(args []string) {
 	espDir := fs.String("esp", "", "ESP directory to scan for side-loaded files (default: mount the manifest's esp.partuuid read-only on demand)")
 	recoverySlot := fs.String("recovery", "", "run from the recovery image of slot a or b: re-arm recovery A (WO-0010 1.1), touch nothing else")
 
+	updateBoot := fs.Bool("update-boot", false, "this boot only installs updates (system-update.target): give it its try back, and do not mark the image GOOD")
 	cmdlineFile := fs.String("cmdline", "/proc/cmdline", "the running kernel's command line")
 
 	fs.Parse(args)
@@ -102,6 +103,17 @@ func cmdBless(args []string) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "vintner bless: failed to load manifest: %v\n", err)
 		osExit(1)
+		return
+	}
+
+	if *updateBoot {
+		msg, err := refundUpdateBoot(m, *bootStorage, *efivarsDir, isUEFI, updateBootMark(*rootDir))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "vintner bless: update boot: %v\n", err)
+			osExit(1)
+			return
+		}
+		fmt.Printf("vintner bless: update boot: %s\n", msg)
 		return
 	}
 
@@ -269,6 +281,11 @@ func cmdBless(args []string) {
 		fmt.Fprintf(os.Stderr, "vintner bless: failed to save manifest: %v\n", err)
 		osExit(1)
 		return
+	}
+
+	// A good boot: the next update boot may have its try back again.
+	if err := os.Remove(updateBootMark(*rootDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "vintner bless: %v\n", err)
 	}
 
 	// Reconcile boot storage after re-arming booted image

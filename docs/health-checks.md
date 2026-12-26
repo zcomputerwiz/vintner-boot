@@ -32,6 +32,7 @@ What happens around it:
 | Every check succeeds | `boot-complete.target` is reached, `vintner-bless.service` runs `vintner bless`, the image is `GOOD` and its counter is re-armed |
 | A check fails or times out | systemd reports `Dependency failed for boot-complete.target`; `vintner-bless.service` requires the target and does not run; the try stays spent |
 | The machine hangs or panics before the target | the same: a hang costs a try like a clean failure ([README](../ci/recovery-fallback/README.md), finding 2) |
+| The start only installs updates (`system-update.target`) | no check runs and nothing is blessed; the start costs no try ([`update-boots.md`](update-boots.md)) |
 | The image has no check at all | nothing holds the target back, and the boot is blessed as soon as systemd reaches it; a product that wants a real test must add one |
 
 vintner adds no check of its own to this target. The `health` and `healthy` fields of `vintner status --json` are something else: the findings of vintner's reconciliation (a foreign boot entry, a `LoaderEntryDefault`, `BootOrder`), not the product's checks ([`status.md`](status.md)).
