@@ -106,7 +106,7 @@ TEST_VARS=""
 
 echo "Block devices on host before losetup:"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-LOOP=$(sudo losetup -P -f --show "$TEST_DISK")
+LOOP=$(ci/lib/loop-attach.sh "$TEST_DISK")
 sudo mount "${LOOP}p1" "$MNT"
 
 
@@ -215,7 +215,7 @@ fi
 
 KERNEL_DRIVERS_PRESENT=""
 for drv in simpledrm bochs bochs-drm virtio-gpu; do
-	if [ -d "/lib/modules/$KERNEL_VER" ] && find "/lib/modules/$KERNEL_VER" -name "${drv}*.ko*" 2>/dev/null | grep -q .; then
+	if [ -d "/lib/modules/$KERNEL_VER" ] && find "/lib/modules/$KERNEL_VER" -name "${drv}*.ko*" 2>/dev/null | grep . >/dev/null; then
 		KERNEL_DRIVERS_PRESENT="${KERNEL_DRIVERS_PRESENT:+$KERNEL_DRIVERS_PRESENT, }$drv"
 	fi
 done
@@ -305,7 +305,7 @@ python3 ci/graphics/inspector.py create-red-png --out-png "$RED_PNG"
 
 echo "Block devices on host before control losetup:"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-LOOP=$(sudo losetup -P -f --show "$CTRL_DISK")
+LOOP=$(ci/lib/loop-attach.sh "$CTRL_DISK")
 sudo mount "${LOOP}p1" "$MNT"
 sudo cp "$RED_PNG" "$MNT/usr/share/plymouth/themes/vintner-bgrt/bgrt-fallback.png"
 sudo umount "$MNT"

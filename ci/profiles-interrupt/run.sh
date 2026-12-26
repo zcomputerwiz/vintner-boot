@@ -66,7 +66,7 @@ run_qemu "$PREP_RAW" "$SEED" "$OUT/prep-install.log" 600 "$PREP_VARS"
 grep -q "=== OP EXIT: 0 ===" "$OUT/prep-install.log" || { echo "prep install failed" >&2; exit 1; }
 
 echo "Prep 2: the tagged vintner, the hooks, the layout and one variant..."
-LOOP=$(sudo losetup -P -f --show "$PREP_RAW")
+LOOP=$(ci/lib/loop-attach.sh "$PREP_RAW")
 sudo mount "${LOOP}p1" "$MNT"
 sudo cp "$TAGGED_BIN" "$MNT/usr/sbin/vintner"
 sudo chmod 0755 "$MNT/usr/sbin/vintner"
@@ -145,4 +145,4 @@ run_case Q7 gc-record-removed "$GC_RAW" "$GC_VARS" gcprep
 
 echo "=== results ==="
 cat "$RESULTS"
-! awk -F'\t' 'NR > 1 && $3 != "PASS"' "$RESULTS" | grep -q .
+! awk -F'\t' 'NR > 1 && $3 != "PASS"' "$RESULTS" | grep . >/dev/null

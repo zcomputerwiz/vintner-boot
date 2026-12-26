@@ -105,7 +105,7 @@ fi
 echo "Copying hooks and updated vintner binary to guest root..."
 echo "Block devices on host before losetup (prep hooks):"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-LOOP=$(sudo losetup -P -f --show "$PREP_RAW")
+LOOP=$(ci/lib/loop-attach.sh "$PREP_RAW")
 sudo mount "${LOOP}p1" "$MNT"
 
 sudo cp "$VINTNER_BIN" "$MNT/usr/sbin/vintner"
@@ -208,7 +208,7 @@ record_boot "K1" 2 "$OUT/K1-boot2.log"
 # Mount root read-only for inspection
 echo "Block devices on host before losetup (K1 inspect):"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-LOOP=$(sudo losetup -P -f --show "$K1_DISK")
+LOOP=$(ci/lib/loop-attach.sh "$K1_DISK")
 sudo mount -o ro "${LOOP}p1" "$MNT"
 
 python3 ci/publish/inspector.py inspect-case \
@@ -254,7 +254,7 @@ record_boot "K2" 2 "$OUT/K2-boot2.log"
 
 echo "Block devices on host before losetup (K2 inspect):"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-LOOP=$(sudo losetup -P -f --show "$K2_DISK")
+LOOP=$(ci/lib/loop-attach.sh "$K2_DISK")
 sudo mount -o ro "${LOOP}p1" "$MNT"
 
 python3 ci/publish/inspector.py inspect-case \
@@ -382,7 +382,7 @@ for round in 1 2 3 4; do
 
 	echo "Block devices on host before losetup (G1 round $round inspect):"
 	lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-	LOOP=$(sudo losetup -P -f --show "$G1_DISK")
+	LOOP=$(ci/lib/loop-attach.sh "$G1_DISK")
 	sudo mount -o ro "${LOOP}p1" "$MNT"
 
 	python3 ci/publish/inspector.py inspect-case \

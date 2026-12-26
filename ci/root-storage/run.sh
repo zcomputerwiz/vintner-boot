@@ -147,7 +147,7 @@ EOF
 		echo "type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709"
 	fi
 } | sfdisk -q "$DISK"
-LOOP=$(sudo losetup -P -f --show "$DISK")
+LOOP=$(ci/lib/loop-attach.sh "$DISK")
 sudo mkfs.vfat -F 32 -n ESP "${LOOP}p2" >/dev/null
 sudo mkfs.vfat -F 32 -n BOOTSTORAGE "${LOOP}p3" >/dev/null
 
@@ -364,7 +364,7 @@ boot() {
 # states FIRMWARE: "1=GOOD 2=GOOD" - every generation in the manifest on the disk the guest ran on.
 states() {
 	local L out
-	L=$(sudo losetup -P -f --show "$OUT/disk-$1.raw")
+	L=$(ci/lib/loop-attach.sh "$OUT/disk-$1.raw")
 	mkdir -p "$OUT/bs-ro"
 	sudo mount -o ro "${L}p3" "$OUT/bs-ro"
 	out=$(sudo "$OUT/host/vintner" manifest show --state-dir "$OUT/bs-ro/vintner/state" \
@@ -409,7 +409,7 @@ for fw in bios uefi; do
 	if [ "$LAYOUT" = md ]; then
 		# What the members of the copy the guest boots look like on the host, for the log: a guest
 		# that cannot import them says only "does not have a valid v1.2 superblock".
-		dl=$(sudo losetup -P -f --show "$OUT/disk-$fw.raw")
+		dl=$(ci/lib/loop-attach.sh "$OUT/disk-$fw.raw")
 		{ uname -r; mdadm --version 2>&1; sudo mdadm --examine "${dl}p4" "${dl}p5"; sudo sfdisk -d "$dl"; } > "$OUT/md-examine-$fw.txt" 2>&1 || true
 		sudo udevadm settle 2>/dev/null || true
 		sudo mdadm --stop --scan >/dev/null 2>&1 || true # udev may have assembled the copy's array on the host

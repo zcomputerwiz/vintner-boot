@@ -255,7 +255,7 @@ PYEOF
 			echo "Case F2: Remove /usr/lib/systemd/systemd and /sbin/init"
 			echo "Block devices on host before losetup (F2):"
 			lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-			LOOP=$(sudo losetup -P -f --show "$CASE_DISK")
+			LOOP=$(ci/lib/loop-attach.sh "$CASE_DISK")
 			sudo mount "${LOOP}p1" "$MNT"
 			# shellcheck disable=SC2033
 			sudo rm -f "$MNT/usr/lib/systemd/systemd" "$MNT/sbin/init"
@@ -267,7 +267,7 @@ PYEOF
 			echo "Case F3: Append failing mount to /etc/fstab"
 			echo "Block devices on host before losetup (F3):"
 			lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-			LOOP=$(sudo losetup -P -f --show "$CASE_DISK")
+			LOOP=$(ci/lib/loop-attach.sh "$CASE_DISK")
 			sudo mount "${LOOP}p1" "$MNT"
 			echo "/dev/disk/by-uuid/00000000-0000-0000-0000-000000000000 /mnt/missing ext4 defaults 0 2" | sudo tee -a "$MNT/etc/fstab" >/dev/null
 			sudo umount "$MNT"
@@ -278,7 +278,7 @@ PYEOF
 			echo "Case F4: Install and enable failing health check service"
 			echo "Block devices on host before losetup (F4):"
 			lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-			LOOP=$(sudo losetup -P -f --show "$CASE_DISK")
+			LOOP=$(ci/lib/loop-attach.sh "$CASE_DISK")
 			sudo mount "${LOOP}p1" "$MNT"
 			cat <<'SVCEOF' | sudo tee "$MNT/usr/lib/systemd/system/vintner-test-health.service" >/dev/null
 [Unit]
@@ -612,11 +612,11 @@ for boot in $(seq 1 $((D7_TRIES + D7_WANT_A + 2))); do
 	echo "R1 boot $boot: $IMG, counters: $(get_counter_info "$CASE_DISK" "$FIRMWARE")"
 	if [ "$IMG" = "recovery-a" ]; then
 		D7_A=$((D7_A + 1))
-		if ! clean_ansi < "$BOOT_LOG" | grep -q '^VINTNER-RECOVERY-TEST root='; then
+		if ! clean_ansi < "$BOOT_LOG" | grep '^VINTNER-RECOVERY-TEST root=' >/dev/null; then
 			D7_OK=false
 			D7_PARTS+=("boot $boot: recovery A did not reach its checks")
 		fi
-		if ! clean_ansi < "$BOOT_LOG" | grep -q '^VINTNER-RECOVERY-REARM slot=a ok:'; then
+		if ! clean_ansi < "$BOOT_LOG" | grep '^VINTNER-RECOVERY-REARM slot=a ok:' >/dev/null; then
 			D7_OK=false
 			D7_PARTS+=("boot $boot: no re-arm line: $(clean_ansi < "$BOOT_LOG" | grep -m1 '^VINTNER-RECOVERY-REARM' || echo none)")
 		fi

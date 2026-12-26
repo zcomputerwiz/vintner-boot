@@ -198,7 +198,7 @@ check 1-not-while-asked-for "$(line)" r1
 LOADER=current
 [ "$FIRMWARE" = uefi ] || LOADER=off
 told() { # state of the recovery update, reasons for a restart: what a product reads
-	grep -a '^STATUS: ' "$LOG" | grep -aF "\"updates\":{\"recovery\":{\"state\":\"$1\"" | grep -aF "\"loader\":{\"state\":\"$LOADER\"" | grep -aqF "$2"
+	grep -a '^STATUS: ' "$LOG" | grep -aF "\"updates\":{\"recovery\":{\"state\":\"$1\"" | grep -aF "\"loader\":{\"state\":\"$LOADER\"" | grep -aF "$2" >/dev/null
 }
 check 1b-product-is-told "the recovery image waits for a restart" told waiting '"restart":{"needed":true,"reasons":["recovery"]}'
 keymap() { mtype -i "$BS" ::/vintner/state/recovery-keymap 2>/dev/null || true; }

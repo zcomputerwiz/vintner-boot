@@ -67,7 +67,7 @@ run() { # name firmware(uefi|bios) cmdline extra-disks...
 fail=0
 check() { # name actual expected-regex
 	local r=PASS
-	echo "$2" | grep -Eq "$3" || { r=FAIL; fail=1; }
+	echo "$2" | grep -E "$3" >/dev/null || { r=FAIL; fail=1; }
 	printf '%-14s %-4s %s\n' "$1" "$r" "$2"
 }
 TEST="console=ttyS0 vintner.recovery_test=1"
@@ -119,7 +119,7 @@ serial() { # name cmdline disks...: boots under SeaBIOS in the background
 }
 await() { # name pattern: waits up to 5 minutes for pattern on ttyS0
 	for _ in $(seq 600); do
-		tr -d '\r' < "$T/$1.log" | grep -aq "$2" && return 0
+		tr -d '\r' < "$T/$1.log" | grep -a "$2" >/dev/null && return 0
 		sleep 0.5
 	done
 	echo "$1: timed out waiting for '$2'" >&2

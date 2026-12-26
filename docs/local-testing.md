@@ -102,6 +102,8 @@ wsl -d Debian -e sh -c 'cd /mnt/d/Projects/vintner-boot/src && test -z "$(gofmt 
 wsl -d Debian -e sh -c 'cd /mnt/d/Projects/vintner-boot && git ls-files -z "*.sh" | xargs -0 -r shellcheck'
 ```
 
+In a shell script, write `command | grep PATTERN >/dev/null`, not `command | grep -q PATTERN`: `grep -q` stops at the first match, the command before it can die of SIGPIPE, and under `pipefail` a line that is there reads as missing. `ci/lint/pipe-grep-q.sh` checks this. Attach a partitioned disk image with `ci/lib/loop-attach.sh`, which waits until its partitions can be read.
+
 Use `wsl -e`, as above. `wsl -- <command>` passes the command through your login shell first, which expands `$variables` before `sh -c` sees them.
 
 ### The local gate: everything CI runs

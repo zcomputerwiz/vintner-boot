@@ -142,7 +142,7 @@ fi
 mformat -i "$BASE@@$ESP_OFF" -F -T $((ESP_MB * 2048)) -v ESP ::
 mformat -i "$BASE@@$BS_OFF" -F -v BOOTSTORAGE ::
 
-LOOP=$(sudo losetup -P -f --show "$BASE")
+LOOP=$(ci/lib/loop-attach.sh "$BASE")
 mkdir -p "$MNT"
 if has_sb; then
 	echo "=== the other Debian ==="
@@ -460,7 +460,7 @@ EOF
 # same: the installed one; new: it calls itself "update-two--" (LoaderInfo); hang: it never returns.
 packages() { # same|new|hang
 	unmount_all
-	LOOP=$(sudo losetup -P -f --show "$DISK")
+	LOOP=$(ci/lib/loop-attach.sh "$DISK")
 	sudo mount "${LOOP}p1" "$MNT"
 	sudo rm -rf "$MNT/usr/lib/vintner/payloads"
 	sudo mkdir -p "$MNT/usr/lib/vintner"
@@ -474,7 +474,7 @@ packages() { # same|new|hang
 # The guest's vintner resets the machine at a step of the update (ci/publish-interrupt), or no more.
 cut_power_at() { # step, or nothing
 	local d=etc/systemd/system/vintner-loader-update.service.d
-	LOOP=$(sudo losetup -P -f --show "$DISK")
+	LOOP=$(ci/lib/loop-attach.sh "$DISK")
 	sudo mount "${LOOP}p1" "$MNT"
 	sudo rm -rf "${MNT:?}/$d"
 	if [ -n "${1:-}" ]; then
@@ -487,7 +487,7 @@ cut_power_at() { # step, or nothing
 }
 # The next starts end in a target without multi-user.target, as a product's Safe Mode does, or no more.
 safe_mode() { # on|off
-	LOOP=$(sudo losetup -P -f --show "$DISK")
+	LOOP=$(ci/lib/loop-attach.sh "$DISK")
 	sudo mount "${LOOP}p1" "$MNT"
 	sudo rm -f "$MNT/etc/systemd/system/default.target"
 	if [ "$1" = on ]; then
@@ -557,7 +557,7 @@ others() {
 	rm -rf "$d"
 }
 # The packages whose scripts write to the ESP or the boot sector; grub-*-bin and grub-common stay.
-no_stock_packages() { ! tr ' ' '\n' <<<"$1" | grep -qxE 'shim-signed|grub-cloud-amd64|grub-pc|grub-efi-amd64|grub-efi-amd64-signed'; }
+no_stock_packages() { ! tr ' ' '\n' <<<"$1" | grep -xE 'shim-signed|grub-cloud-amd64|grub-pc|grub-efi-amd64|grub-efi-amd64-signed' >/dev/null; }
 get() { sed -n "s/^$2: //p" "$OUT/$S-$1.log.txt" | head -n 1; }
 order_starts_with() { # name description: the first entry of BootOrder has this description
 	local first
@@ -628,7 +628,7 @@ for S in "${SCENARIOS[@]}"; do
 		removable | again) NEXT='Removable path' ;;
 		confirm-first) NEXT=$'-\n-\n-\n-\n-\n'$NEXT ;; # the starts before the install
 	esac
-	LOOP=$(sudo losetup -P -f --show "$DISK")
+	LOOP=$(ci/lib/loop-attach.sh "$DISK")
 	sudo mount "${LOOP}p1" "$MNT"
 	printf -- '-\n%s\n' "$NEXT" | sudo tee "$MNT/root/next" >/dev/null
 	if two_debians || [ "$S" = again ]; then

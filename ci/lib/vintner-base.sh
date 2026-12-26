@@ -154,7 +154,7 @@ echo ", +" | sfdisk -N 1 "$DISK"
 
 echo "Block devices on host before losetup (root resize):"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-LOOP=$(sudo losetup -P -f --show "$DISK")
+LOOP=$(ci/lib/loop-attach.sh "$DISK")
 sudo e2fsck -fy "${LOOP}p1" || true
 sudo resize2fs "${LOOP}p1"
 sudo losetup -d "$LOOP"
@@ -215,7 +215,7 @@ mformat -i "$DISK@@$BS_OFFSET" -F -N "$FS_SERIAL" -v BOOTSTORAGE ::
 echo "=== Configuring guest root filesystem ==="
 echo "Block devices on host before losetup (guest config):"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-LOOP=$(sudo losetup -P -f --show "$DISK")
+LOOP=$(ci/lib/loop-attach.sh "$DISK")
 ROOT_DEV="${LOOP}p1"
 ROOT_FS_UUID=$(sudo blkid -s UUID -o value "$ROOT_DEV")
 
@@ -452,7 +452,7 @@ BEFORE=$(dpkg-query -W -f='${db:Status-Abbrev} ${Package}=${Version}\n' 'grub*' 
 dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' | awk '$1=="ii"{print $2}' | sort > /tmp/pkgs-before
 TO_PURGE=""
 for p in grub-cloud-amd64 grub-pc grub-efi-amd64 grub-efi-amd64-signed shim-signed systemd-boot; do
-	if dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "ok installed"; then
+	if dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep "ok installed" >/dev/null; then
 		TO_PURGE="$TO_PURGE $p"
 	fi
 done
