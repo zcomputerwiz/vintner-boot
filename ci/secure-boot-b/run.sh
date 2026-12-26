@@ -17,7 +17,10 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 FIRMWARE=uefi
-OUT=ci/out/secure-boot-b
+# `run.sh nvidia` runs T1 to T3 and then the rows of nvidia.sh in place of T4 to T6.
+MODE=${1:-}
+case "$MODE" in "" | nvidia) ;; *) echo "Usage: $0 [nvidia]" >&2; exit 1 ;; esac
+OUT=ci/out/secure-boot-b${MODE:+-$MODE}
 RESULTS_B=$OUT/results-b.tsv
 SECBOOT_CODE=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
 VARS_TEMPLATE=/usr/share/OVMF/OVMF_VARS_4M.fd
@@ -32,7 +35,7 @@ mkdir -p "$OUT"
 dump_logs() {
 	local rc=$?
 	if [ "$rc" != 0 ]; then
-		for l in "$OUT"/T*.log; do
+		for l in "$OUT"/[TN]*.log; do
 			[ -f "$l" ] && { echo "--- last 60 lines of $l ---"; tr -d '\r' < "$l" | tail -n 60; }
 		done
 	fi
@@ -245,6 +248,12 @@ loadtest() {
   P "DMESG: $(dmesg | grep -m1 'vintner_test: loaded')"
 }
 EOS
+if [ "$MODE" = nvidia ]; then
+	# shellcheck source=ci/secure-boot-b/nvidia.sh
+	. ci/secure-boot-b/nvidia.sh
+	cat "$RESULTS_B"
+	exit $fail
+fi
 IFS= read -r -d '' GUEST_T4 <<'EOS' || true
 P "=== T4-BEGIN"
 vstat PRE

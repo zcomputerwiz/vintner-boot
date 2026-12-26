@@ -236,7 +236,7 @@ A published image holds the kernel and initramfs, but the modules come from `/li
   - a second publish with nothing changed is `unchanged` again.
 - **Who calls publish.**
   - A new kernel: Debian's `/etc/kernel/postinst.d` runs `dkms`, then `initramfs-tools`, then vintner's `zz-vintner`, so the modules are built first. Nothing new is needed.
-  - `dkms install`, `remove`, `unbuild` and `uninstall`, which is what a `*-dkms` package's scripts run: vintner-core ships [`/etc/dkms/framework.conf.d/vintner-publish.conf`](../integration/dkms/vintner-publish.conf), whose `post_transaction` runs `/usr/lib/vintner/dkms-post-transaction <kernelver>`. It is silent during a kernel package's `prerm` and `postrm` (a new image for a kernel on its way out is noise), and a failing publish is reported without failing DKMS. **It publishes only for the newest installed kernel**: a new generation sorts newest and so boots first, DKMS visits every kernel that has headers, and an admin can run `dkms install -k <old>`, so a module change must not make an older kernel the default. The health report names the image left out of date, and `vintner publish --kernel <old>` publishes it when that is wanted.
+  - `dkms install`, `remove`, `unbuild` and `uninstall`, which is what a `*-dkms` package's scripts run: vintner-core ships [`/etc/dkms/framework.conf.d/vintner-publish.conf`](../integration/dkms/vintner-publish.conf), whose `post_transaction` runs `/usr/lib/vintner/dkms-post-transaction <kernelver>`. It is silent during a kernel package's `prerm` and `postrm` (a new image for a kernel on its way out is noise), and a failing publish is reported without failing DKMS. **It publishes only for the newest installed kernel and for the kernel that boots by default already** (the newest generation's): a new generation sorts newest and so boots first, DKMS visits every kernel that has headers, and an admin can run `dkms install -k <old>`, so a module change must not make an older kernel the default. The two differ when two flavours of one version are installed: `6.12.122+deb13-amd64` sorts below `6.12.122+deb13-cloud-amd64` and `-rt-amd64`. The health report names the image left out of date, and `vintner publish --kernel <old>` publishes it when that is wanted.
   - Installing linux-headers: DKMS builds with `dkms autoinstall`, and **dkms 3.2.2 does not run `post_transaction` after `autoinstall`** (its `autoinstall` declares `installed_modules` local, and the caller tests the global one). vintner-core therefore ships `/etc/kernel/header_postinst.d/zz-vintner`, which `linux-run-hooks` runs after DKMS's own hook in that directory and which runs the same script.
   - Not covered: a module that DKMS builds on its own at boot. The health report is what shows it.
   - A small window: an image that booted but is not blessed yet still counts as unproven, so a DKMS build in that window changes its record in place, and the bless that follows marks it `GOOD` although no boot began with the new tree. Bless runs when `boot-complete.target` is reached, seconds into the boot.
@@ -250,6 +250,16 @@ A published image holds the kernel and initramfs, but the modules come from `/li
 
 ### 9.5 Not tested
 
-- A real kernel install with a pending DKMS module (the order in `/etc/kernel/postinst.d` was read, not run), and a real vendor driver (`nvidia-kernel-dkms` has steps of its own).
-- Other kernel flavours, a Debian kernel newer than 6.12.111, real firmware (WO-0010 6.1), and the generic `amd64` image without `pahole` (DKMS then needs the `dwarves` package).
+- An NVIDIA card. `ci/secure-boot-b/run.sh nvidia` (§9.6) shows that the driver is built, signed, accepted and started, not that it drives a display.
+- A driver that does not build for the new kernel.
+- Two flavours of one kernel version beyond the DKMS hook: which of them boots by default is whichever was published last, and the initramfs hook publishes only the one that sorts last.
+- Other kernel flavours than cloud and generic `amd64`, real firmware (WO-0010 6.1), and the generic `amd64` image without `pahole` (DKMS then needs the `dwarves` package).
 - The boot-time DKMS service, and a changed `dkms` that fixes `autoinstall`: `post_transaction` would then run twice, which is harmless (the second publish is `unchanged`).
+
+### 9.6 A real vendor driver: NVIDIA
+
+`ci/secure-boot-b/run.sh nvidia` installs Debian's own `nvidia-driver` (non-free, 550.163.01) in the tier B guest with Secure Boot enforced, and then updates the kernel (measured in December 2026, generic `amd64` 6.12.117 to 6.12.122):
+
+- `nvidia-kernel-dkms` builds five modules and DKMS signs each with the machine key. Its package steps lead to three publishes; the two images that never booted are replaced, so one trial is left.
+- After a restart the kernel accepts all five. `nvidia` runs and says `No NVIDIA GPU found`, which is right for a virtual machine. The same module without its signature is refused (`Key was rejected by service`).
+- `apt install linux-image-amd64 linux-headers-amd64` brings the new kernel. Its `postinst.d` runs `dkms` (which builds and signs the driver) before `zz-vintner`, so the first image published for that kernel already records the driver, and the next start runs it.
