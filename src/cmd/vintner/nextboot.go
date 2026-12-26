@@ -158,7 +158,7 @@ func runNextBoot(args []string, stdout, stderr io.Writer) int {
 	if sDir == "" {
 		sDir = filepath.Join(dir, "vintner", "state")
 	}
-	m, err := manifest.Load(sDir)
+	m, err := manifest.LoadReadOnly(sDir)
 	if err != nil {
 		return fail(nextBootFailed, "failed", fmt.Sprintf("failed to load manifest: %v", err))
 	}

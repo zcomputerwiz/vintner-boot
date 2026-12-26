@@ -83,7 +83,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	if sDir == "" {
 		sDir = filepath.Join(dir, "vintner", "state")
 	}
-	m, err := manifest.Load(sDir)
+	m, err := manifest.LoadReadOnly(sDir)
 	if err != nil {
 		if errors.Is(err, manifest.ErrNoValidCopy) {
 			return fail(statusNone, "not-vintner", fmt.Errorf("no valid manifest in %s: this is not a vintner installation", sDir))

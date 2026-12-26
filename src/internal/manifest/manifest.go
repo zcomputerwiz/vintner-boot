@@ -189,14 +189,19 @@ func LoadTries(stateDir string) (int, error) {
 	return tries, nil
 }
 
-func readCopy(path string) (*Manifest, error) {
+func readCopy(path string) (*Manifest, error) { return readCopyAs(path, true) }
+
+// readCopyAs reads one copy; strict refuses fields that this version does not know.
+func readCopyAs(path string, strict bool) (*Manifest, error) {
 	jsonLine, err := readJSON(path)
 	if err != nil {
 		return nil, err
 	}
 
 	dec := json.NewDecoder(strings.NewReader(jsonLine))
-	dec.DisallowUnknownFields()
+	if strict {
+		dec.DisallowUnknownFields()
+	}
 
 	var m Manifest
 	if err := dec.Decode(&m); err != nil {
@@ -216,12 +221,22 @@ func readCopy(path string) (*Manifest, error) {
 }
 
 // Load reads manifest-a and manifest-b, returning the valid one with highest seq.
-func Load(stateDir string) (*Manifest, error) {
+// It is for a program that writes the manifest again: a field that it does not know
+// would be lost then, so a copy with one is not valid for it.
+func Load(stateDir string) (*Manifest, error) { return load(stateDir, true) }
+
+// LoadReadOnly is Load for a program that only reads. A recovery image can be much
+// older than the vintner that wrote the manifest (a recovery image is replaced later,
+// and one version later as the backup), so fields that this version does not know are
+// left out and nothing else is different. The result must never be saved.
+func LoadReadOnly(stateDir string) (*Manifest, error) { return load(stateDir, false) }
+
+func load(stateDir string, strict bool) (*Manifest, error) {
 	pathA := filepath.Join(stateDir, "manifest-a")
 	pathB := filepath.Join(stateDir, "manifest-b")
 
-	mA, errA := readCopy(pathA)
-	mB, errB := readCopy(pathB)
+	mA, errA := readCopyAs(pathA, strict)
+	mB, errB := readCopyAs(pathB, strict)
 
 	// If neither is valid, see if it was an I/O error or just validation/format errors
 	if mA == nil && mB == nil {
