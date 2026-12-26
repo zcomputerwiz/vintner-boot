@@ -81,11 +81,11 @@ platform_deb=${platforms[0]##*/}
 check "arch" "vintner-core is Architecture: amd64" \
 	test "$(dpkg-deb -f "$DEBS/$core_deb" Architecture)" = amd64
 check "depends-ukify" "vintner-core Depends: systemd-ukify" \
-	bash -c "dpkg-deb -f '$DEBS/$core_deb' Depends | grep -q systemd-ukify"
+	bash -c "dpkg-deb -f '$DEBS/$core_deb' Depends | grep systemd-ukify >/dev/null"
 check "depends-stub" "vintner-core Depends: systemd-boot-efi (the stub vintner publish builds images with)" \
-	bash -c "dpkg-deb -f '$DEBS/$core_deb' Depends | grep -q systemd-boot-efi"
+	bash -c "dpkg-deb -f '$DEBS/$core_deb' Depends | grep systemd-boot-efi >/dev/null"
 check "no-plymouthd-conf" "vintner-core does not ship /etc/plymouth/plymouthd.conf" \
-	bash -c "! dpkg-deb -c '$DEBS/$core_deb' | grep -q 'etc/plymouth/plymouthd.conf'"
+	bash -c "! dpkg-deb -c '$DEBS/$core_deb' | grep 'etc/plymouth/plymouthd.conf' >/dev/null"
 
 # --- A: plymouth first, then vintner-core -----------------------------------
 D=$(scenario plymouth-first)
@@ -108,7 +108,7 @@ check "files" "/usr/sbin/vintner, both hooks, the Plymouth hook, the unit" \
 check "stub-installed" "installing vintner-core brings the systemd-stub that vintner publish needs" \
 	sudo test -s "$D/usr/lib/systemd/boot/efi/linuxx64.efi.stub"
 check "install-conf" "/etc/kernel/install.conf is layout=other and owned by vintner-core" \
-	bash -c "test \"\$(sudo cat '$D/etc/kernel/install.conf')\" = layout=other && sudo chroot '$D' dpkg -S /etc/kernel/install.conf | grep -q '^vintner-core:'"
+	bash -c "test \"\$(sudo cat '$D/etc/kernel/install.conf')\" = layout=other && sudo chroot '$D' dpkg -S /etc/kernel/install.conf | grep '^vintner-core:' >/dev/null"
 check "mask-bless-boot" "systemd-bless-boot.service is masked (/dev/null)" \
 	test "$(sudo readlink "$D/etc/systemd/system/systemd-bless-boot.service")" = /dev/null
 check "mask-boot-update" "systemd-boot-update.service is masked (/dev/null)" \
@@ -122,7 +122,7 @@ check "recovery-update-enabled" "vintner-recovery-update.service is enabled for 
 check "update-boot-enabled" "vintner-update-boot.service is enabled for system-update.target" \
 	sudo test -L "$D/etc/systemd/system/system-update.target.wants/vintner-update-boot.service"
 check "binary-static" "usr/sbin/vintner is a static executable" \
-	bash -c "sudo chroot '$D' sh -c 'ldd /usr/sbin/vintner 2>&1' | grep -qi 'not a dynamic'"
+	bash -c "sudo chroot '$D' sh -c 'ldd /usr/sbin/vintner 2>&1' | grep -i 'not a dynamic' >/dev/null"
 
 # An administrator edit of plymouthd.conf (what vintner install does, 3.2) survives
 # a reinstall of plymouth.
@@ -141,7 +141,7 @@ in_chroot "$D" dpkg --purge vintner-core > "$OUT/a-purge.log" 2>&1 || true
 check "purge-conffiles" "purge removes the hooks and install.conf" \
 	bash -c "sudo test ! -e '$D/etc/kernel/install.conf' && sudo test ! -e '$D/etc/kernel/postinst.d/zz-vintner' && sudo test ! -e '$D/etc/initramfs/post-update.d/zz-vintner' && sudo test ! -e '$D/etc/kernel/header_postinst.d/zz-vintner' && sudo test ! -e '$D/etc/dkms/framework.conf.d/vintner-publish.conf'"
 check "purge-leaves-plymouth" "plymouth and its conffile are intact after the purge" \
-	bash -c "sudo test -f '$D/etc/plymouth/plymouthd.conf' && sudo chroot '$D' dpkg-query -W -f '\${Status}' plymouth | grep -q 'install ok installed'"
+	bash -c "sudo test -f '$D/etc/plymouth/plymouthd.conf' && sudo chroot '$D' dpkg-query -W -f '\${Status}' plymouth | grep 'install ok installed' >/dev/null"
 sudo umount "$D/proc"
 
 # --- B: vintner-core first, then plymouth -----------------------------------
@@ -156,7 +156,7 @@ else
 	record "B-core-then-plymouth" PASS "plymouth installed after vintner-core with no prompt or error"
 fi
 check "B-plymouthd-conf-is-plymouths" "plymouthd.conf is plymouth's own after installing it second" \
-	bash -c "sudo chroot '$D' dpkg -V plymouth | grep -q plymouthd.conf && exit 1 || exit 0"
+	bash -c "sudo chroot '$D' dpkg -V plymouth | grep plymouthd.conf >/dev/null && exit 1 || exit 0"
 sudo umount "$D/proc"
 
 # --- C: vintner-platform conflicts with the stock loaders -------------------
@@ -210,7 +210,7 @@ check "D-core-modules-present" "every module in core-modules.txt exists in the s
 check "D-manifest" "MANIFEST lists every payload file and sha256sum -c passes" \
 	sudo bash -c "cd '$D/usr/lib/vintner/payloads' && sha256sum --quiet -c MANIFEST && test \"\$(find . -type f ! -name MANIFEST | wc -l)\" = \"\$(wc -l < MANIFEST)\""
 check "D-recovery-initrd-has-vintner" "the shipped recovery initramfs carries /init and the vintner binary" \
-	sudo bash -c "cd '$D/usr/lib/vintner/payloads/recovery' && xz -dc initrd.img | cpio -it --quiet 2>/dev/null | grep -qx 'usr/sbin/vintner' && xz -dc initrd.img | cpio -it --quiet 2>/dev/null | grep -qx 'init'"
+	sudo bash -c "cd '$D/usr/lib/vintner/payloads/recovery' && xz -dc initrd.img | cpio -it --quiet 2>/dev/null | grep -x 'usr/sbin/vintner' >/dev/null && xz -dc initrd.img | cpio -it --quiet 2>/dev/null | grep -x 'init' >/dev/null"
 # The module set is enough: grub-mkimage, reading only the shipped directory, builds
 # a core.img from core-modules.txt with an early config of the kind the installer
 # writes. grub-common is not in Conflicts, and nothing else is installed for it.
@@ -218,7 +218,7 @@ apt_install "$D" grub-common > "$OUT/d-grub-common.log" || true
 check "D-core-img-builds" "grub-mkimage builds a core.img from the shipped files and core-modules.txt alone" \
 	sudo chroot "$D" sh -c 'cd /usr/lib/vintner/payloads/bios && printf "search --no-floppy --fs-uuid --set=root 0000-0000\nset prefix=(\$root)/grub\n" > /tmp/early.cfg && grub-mkimage -O i386-pc -d i386-pc -p /grub -c /tmp/early.cfg -o /tmp/core.img $(cat core-modules.txt) && test -s /tmp/core.img'
 check "D-no-grub-programs" "none of GRUB's own programs (grub-bios-setup, grub-ntldr-img) is shipped" \
-	sudo bash -c "cd '$D/usr/lib/vintner/payloads' && ! find . -name 'grub-*' | grep -q ."
+	sudo bash -c "cd '$D/usr/lib/vintner/payloads' && ! find . -name 'grub-*' | grep . >/dev/null"
 # Remove: the payloads go, and nothing else is touched.
 in_chroot "$D" dpkg --remove vintner-platform > "$OUT/d-remove.log" 2>&1 || true
 check "D-remove" "removing vintner-platform removes the payload directory" \
@@ -232,13 +232,13 @@ sudo umount "$D/proc"
 # apt's default, with recommended packages, brings grub-common. That must not bring
 # update-grub or its kernel hooks: they are in grub2-common (architecture §5).
 check "E-recommends" "vintner-platform Recommends: grub-common" \
-	bash -c "dpkg-deb -f '$DEBS/$platform_deb' Recommends | tr ',' '\n' | grep -qx ' *grub-common *'"
+	bash -c "dpkg-deb -f '$DEBS/$platform_deb' Recommends | tr ',' '\n' | grep -x ' *grub-common *' >/dev/null"
 D=$(scenario recommends)
 in_chroot "$D" apt-get install -y "/root/$platform_deb" > "$OUT/e-recommends.log" 2>&1 || true
 check "E-grub-mkimage" "installing vintner-platform the default way (with recommended packages) brings grub-mkimage" \
 	sudo chroot "$D" sh -c 'command -v grub-mkimage'
 check "E-no-update-grub" "it brings no update-grub, no zz-update-grub kernel hook and no grub2-common" \
-	sudo chroot "$D" sh -c '! command -v update-grub && ! command -v grub-install && ! ls /etc/kernel/*/zz-update-grub 2>/dev/null | grep -q . && ! dpkg-query -W -f "\${Status}" grub2-common 2>/dev/null | grep -q "ok installed"'
+	sudo chroot "$D" sh -c '! command -v update-grub && ! command -v grub-install && ! ls /etc/kernel/*/zz-update-grub 2>/dev/null | grep . >/dev/null && ! dpkg-query -W -f "\${Status}" grub2-common 2>/dev/null | grep "ok installed" >/dev/null'
 sudo umount "$D/proc"
 
 # --- F: apt offers a newer build as an upgrade -------------------------------
@@ -247,7 +247,7 @@ sudo umount "$D/proc"
 D=$(scenario upgrade)
 new_version=$(dpkg-deb -f "$DEBS/$core_deb" Version)
 check "F-version" "both packages have the version $new_version, with a commit in it" \
-	bash -c "echo '$new_version' | grep -qE '[+]git[0-9]{14}[.][0-9a-f]{8}([.]dirty)?\$' && test \"\$(dpkg-deb -f '$DEBS/$platform_deb' Version)\" = '$new_version'"
+	bash -c "echo '$new_version' | grep -E '[+]git[0-9]{14}[.][0-9a-f]{8}([.]dirty)?\$' >/dev/null && test \"\$(dpkg-deb -f '$DEBS/$platform_deb' Version)\" = '$new_version'"
 sudo chmod 755 "$D/root" # this script and apt (as the user _apt) read the repository
 in_chroot "$D" mkdir -p /root/repo
 sudo cp "$DEBS/$core_deb" "$DEBS/$platform_deb" "$D/root/repo/"

@@ -143,7 +143,7 @@ trap cleanup EXIT
 echo "Block devices on host before losetup:"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
 
-LOOP=$(sudo losetup -P -f --show "$DISK")
+LOOP=$(ci/lib/loop-attach.sh "$DISK")
 echo "Created loop device: $LOOP"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS "$LOOP"
 
@@ -511,7 +511,7 @@ A1_EVID=$(tr -d '\r' < "$OUT/boot1.log" | grep -A 10 "=== CHECK A1 ===" | grep -
 
 # A2 Check
 A2_STATUS="FAIL"
-if echo "$FILES_B1" | grep -q "vintner-os-1+3-0.efi"; then
+if echo "$FILES_B1" | grep "vintner-os-1+3-0.efi" >/dev/null; then
 	A2_STATUS="PASS"
 fi
 A2_EVID="Files in ::/EFI/Linux: $FILES_B1"
@@ -567,7 +567,7 @@ A5_EVID="boot storage ${A5_ID:-unknown}; generated mount units: ${A5_UNITS:-none
 # A6 Check
 A6_STATUS="FAIL"
 A6_LOG=$(tr -d '\r' < "$OUT/boot1.log" | sed -n '/=== CHECK A6 ===/,/=== VINTNER-BOOT1-DONE ===/p')
-if echo "$A6_LOG" | grep -q '^reconcile_exit=0$' && echo "$A6_LOG" | grep -q '^mounts_after_reconcile=0$'; then
+if echo "$A6_LOG" | grep '^reconcile_exit=0$' >/dev/null && echo "$A6_LOG" | grep '^mounts_after_reconcile=0$' >/dev/null; then
 	A6_STATUS="PASS"
 fi
 A6_EVID=$(echo "$A6_LOG" | grep -E '^(reconcile_exit|mounts_after_reconcile)=|^REPORT:|^ACTION:' | paste -sd ';')
@@ -576,7 +576,7 @@ A6_EVID=$(echo "$A6_LOG" | grep -E '^(reconcile_exit|mounts_after_reconcile)=|^R
 echo "=== Preparing for Boot 2 (mask vintner-bless.service) ==="
 echo "Block devices on host before losetup:"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-LOOP=$(sudo losetup -P -f --show "$DISK")
+LOOP=$(ci/lib/loop-attach.sh "$DISK")
 ROOT_DEV=$(lsblk -rn -o PATH,PARTUUID "$LOOP" | awk -v u="$ROOT_PARTUUID" '$2==u{print $1}')
 [ -n "$ROOT_DEV" ] || ROOT_DEV="${LOOP}p1"
 sudo mount "$ROOT_DEV" "$MNT"
@@ -595,7 +595,7 @@ FILES_B2=$(mdir -b -i "$DISK@@$BS_OFFSET" ::/EFI/Linux | sed 's|.*/||' | tr '\n'
 
 # A7 Check
 A7_STATUS="FAIL"
-if echo "$FILES_B2" | grep -q "vintner-os-1+2-1.efi"; then
+if echo "$FILES_B2" | grep "vintner-os-1+2-1.efi" >/dev/null; then
 	A7_STATUS="PASS"
 fi
 A7_EVID="Files in ::/EFI/Linux: $FILES_B2 (decremented by systemd-boot to +2-1, not rearmed)"
@@ -604,7 +604,7 @@ A7_EVID="Files in ::/EFI/Linux: $FILES_B2 (decremented by systemd-boot to +2-1, 
 echo "=== Preparing for Boot 3 (unmask bless, remove vintner.bootstorage=) ==="
 echo "Block devices on host before losetup:"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-LOOP=$(sudo losetup -P -f --show "$DISK")
+LOOP=$(ci/lib/loop-attach.sh "$DISK")
 ROOT_DEV=$(lsblk -rn -o PATH,PARTUUID "$LOOP" | awk -v u="$ROOT_PARTUUID" '$2==u{print $1}')
 [ -n "$ROOT_DEV" ] || ROOT_DEV="${LOOP}p1"
 sudo mount "$ROOT_DEV" "$MNT"
@@ -669,7 +669,7 @@ A8_EVID="${A8_EVID#*|}"
 # must find it through LoaderEntrySelected, give it its counter back and record
 # GOOD; it used to exit 0 and leave the entry uncounted for good.
 echo "=== Preparing for Boot 4 (uncounted entry, proper command line) ==="
-LOOP=$(sudo losetup -P -f --show "$DISK")
+LOOP=$(ci/lib/loop-attach.sh "$DISK")
 ROOT_DEV=$(lsblk -rn -o PATH,PARTUUID "$LOOP" | awk -v u="$ROOT_PARTUUID" '$2==u{print $1}')
 [ -n "$ROOT_DEV" ] || ROOT_DEV="${LOOP}p1"
 sudo mount "$ROOT_DEV" "$MNT"

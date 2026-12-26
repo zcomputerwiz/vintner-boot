@@ -78,7 +78,7 @@ size=128M, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 size=1G, type=BC13C2FF-59E6-4262-A352-B275FD6F7172
 type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709
 EOF
-LOOP=$(sudo losetup -P -f --show "$DISK")
+LOOP=$(ci/lib/loop-attach.sh "$DISK")
 sudo mkfs.vfat -F 32 -n ESP "${LOOP}p2" >/dev/null
 sudo mkfs.vfat -F 32 -n BOOTSTORAGE "${LOOP}p3" >/dev/null
 sudo mkfs.ext4 -q "${LOOP}p4"
@@ -271,7 +271,7 @@ boot() {
 # image_state FIRMWARE: the state of generation 1 in the manifest on the disk the guest ran on.
 image_state() {
 	local L state
-	L=$(sudo losetup -P -f --show "$OUT/disk-$1.raw")
+	L=$(ci/lib/loop-attach.sh "$OUT/disk-$1.raw")
 	mkdir -p "$OUT/bs-ro"
 	sudo mount -o ro "${L}p3" "$OUT/bs-ro"
 	state=$(sudo "$OUT/host/vintner" manifest show --state-dir "$OUT/bs-ro/vintner/state" | tr -d ' \n' | sed -n 's/.*"images":\[{[^]]*"state":"\([A-Z]*\)".*/\1/p')

@@ -95,7 +95,7 @@ apt-get install --reinstall -y --no-install-recommends systemd-boot
 record_state "\${CONFIG}_step6"
 
 # Step 7
-if dpkg-query -W -f='\${Conffiles}\n' systemd-boot | grep -q config; then
+if dpkg-query -W -f='\${Conffiles}\n' systemd-boot | grep config >/dev/null; then
     dpkg-reconfigure systemd-boot || true
 else
     echo "No config script for systemd-boot" > /mnt/results/\${CONFIG}_step7_noconfig.txt

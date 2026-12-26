@@ -117,7 +117,7 @@ read_disk() {
 	echo "Block devices on host before losetup (${step} retained kernels):"
 	lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
 	local loop
-	loop=$(sudo losetup -P -r -f --show "$disk")
+	loop=$(ci/lib/loop-attach.sh -r "$disk")
 	LOOP="$loop"
 	if sudo mount -o ro "${loop}p1" "$MNT"; then
 		local rf="$MNT/etc/apt/apt.conf.d/50vintner-retained-kernels"
@@ -169,7 +169,7 @@ fi
 echo "Copying hooks and tagged vintner binary to guest root..."
 echo "Block devices on host before losetup (prep hooks):"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-LOOP=$(sudo losetup -P -f --show "$PREP_RAW")
+LOOP=$(ci/lib/loop-attach.sh "$PREP_RAW")
 sudo mount "${LOOP}p1" "$MNT"
 
 sudo cp "$TAGGED_BIN" "$MNT/usr/sbin/vintner"
@@ -195,7 +195,7 @@ run_qemu "$PREP_RAW" "$PREP_BLESS_SEED" "$OUT/prep-bless.log" 180 "$PREP_VARS"
 echo "Checking guest /usr/sbin/vintner sha256 hash..."
 echo "Block devices on host before losetup (check hash):"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-LOOP=$(sudo losetup -P -r -f --show "$PREP_RAW")
+LOOP=$(ci/lib/loop-attach.sh -r "$PREP_RAW")
 sudo mount -o ro "${LOOP}p1" "$MNT"
 GUEST_HASH=$(sha256sum "$MNT/usr/sbin/vintner" | awk '{print $1}')
 HOST_HASH=$(sha256sum "$TAGGED_BIN" | awk '{print $1}')

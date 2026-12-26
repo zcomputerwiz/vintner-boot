@@ -193,7 +193,7 @@ echo "=== Configuring guest root filesystem ==="
 echo "Block devices on host before losetup:"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
 
-LOOP=$(sudo losetup -P -f --show "$DISK")
+LOOP=$(ci/lib/loop-attach.sh "$DISK")
 echo "Created loop device: $LOOP"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS "$LOOP"
 
@@ -525,7 +525,7 @@ mtype -i "$DISK@@$BS_OFFSET" ::/vintner/state/manifest-b > "$OUT/inspect_b1/mani
 # C1 Check: systemctl status vintner-bless.service
 C1_STATUS="FAIL"
 C1_BLOCK=$(tr -d '\r' < "$OUT/boot1.log" | sed -n '/=== CHECK C1 ===/,/=== CHECK C4 ===/p')
-if echo "$C1_BLOCK" | grep -q "Active: active (exited)" && echo "$C1_BLOCK" | grep -q "ExecStart=/usr/sbin/vintner bless .*status=0/SUCCESS"; then
+if echo "$C1_BLOCK" | grep "Active: active (exited)" >/dev/null && echo "$C1_BLOCK" | grep "ExecStart=/usr/sbin/vintner bless .*status=0/SUCCESS" >/dev/null; then
 	C1_STATUS="PASS"
 fi
 C1_EVID=$(echo "$C1_BLOCK" | grep -E "Active:|Process:" | paste -sd ';' || true)
@@ -533,7 +533,7 @@ C1_EVID=$(echo "$C1_BLOCK" | grep -E "Active:|Process:" | paste -sd ';' || true)
 # C2 Check: grubenv re-armed (VINTNER_T_1=xxx and no VINTNER_BOOTED)
 C2_STATUS="FAIL"
 C2_VARS=$(editenv "$OUT/inspect_b1/grubenv" list | grep '^VINTNER_' | sort | paste -sd ';')
-if has "$C2_VARS" VINTNER_T_1=xxx && ! echo "$C2_VARS" | grep -q "VINTNER_BOOTED="; then
+if has "$C2_VARS" VINTNER_T_1=xxx && ! echo "$C2_VARS" | grep "VINTNER_BOOTED=" >/dev/null; then
 	C2_STATUS="PASS"
 fi
 C2_EVID="$C2_VARS"
@@ -598,7 +598,7 @@ C5_EVID="${C5_EVID#*|}"
 echo "=== Preparing for Boot 2 (mask vintner-bless.service) ==="
 echo "Block devices on host before losetup:"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-LOOP=$(sudo losetup -P -f --show "$DISK")
+LOOP=$(ci/lib/loop-attach.sh "$DISK")
 ROOT_DEV=$(lsblk -rn -o PATH,PARTUUID "$LOOP" | awk -v u="$ROOT_PARTUUID" '$2==u{print $1}')
 [ -n "$ROOT_DEV" ] || ROOT_DEV="${LOOP}p1"
 sudo mount "$ROOT_DEV" "$MNT"
@@ -628,7 +628,7 @@ C6_EVID="$C6_VARS"
 echo "=== Preparing for Boots 3 to 5 (unmask bless, set VINTNER_T_1=xxx, make root fail) ==="
 echo "Block devices on host before losetup:"
 lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS
-LOOP=$(sudo losetup -P -f --show "$DISK")
+LOOP=$(ci/lib/loop-attach.sh "$DISK")
 ROOT_DEV=$(lsblk -rn -o PATH,PARTUUID "$LOOP" | awk -v u="$ROOT_PARTUUID" '$2==u{print $1}')
 [ -n "$ROOT_DEV" ] || ROOT_DEV="${LOOP}p1"
 sudo mount "$ROOT_DEV" "$MNT"
@@ -701,7 +701,7 @@ C8_OS1=$(tr -d '\r' < "$OUT/boot6.log" | grep -c 'vintner: trying os-1' || true)
 # BOOTED=RA); recovery A then re-armed itself (WO-0010 1.1): T_RA=xxx, no BOOTED.
 # VINTNER-RECOVERY-REARM names the result.
 C8_STATUS="FAIL"
-if [ "$C8_OS1" = 0 ] && [ -n "$C8_TRYING" ] && echo "$C8_REC_LOG" | grep -q "root=mounted ro=yes" && \
+if [ "$C8_OS1" = 0 ] && [ -n "$C8_TRYING" ] && echo "$C8_REC_LOG" | grep "root=mounted ro=yes" >/dev/null && \
    ! has "$B6_VARS" VINTNER_BOOTED=RA && has "$B6_VARS" VINTNER_T_RA=xxx; then
 	C8_STATUS="PASS"
 fi

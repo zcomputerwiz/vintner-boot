@@ -179,7 +179,7 @@ print(json.dumps({"version": 2, "variables": out}))
 EOF
 	virt-fw-vars -i "$OUT/vars.fd" -o "$OUT/vars.fd" --set-json "$OUT/vars.json" >/dev/null 2>&1
 }
-has_var() { virt-fw-vars -i "$OUT/vars.fd" --print 2>/dev/null | grep -aq "^$1 "; }
+has_var() { virt-fw-vars -i "$OUT/vars.fd" --print 2>/dev/null | grep -a "^$1 " >/dev/null; }
 
 # What is left of the request: "kept" (MokNew, which holds the certificate), "auth-only"
 # (just the password's hash: nothing to enroll any more) or "gone".

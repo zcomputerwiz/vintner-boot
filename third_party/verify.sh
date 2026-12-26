@@ -34,7 +34,7 @@ while IFS='	' read -r name kind location ref commit _ role; do
       fail=1
     fi
   elif [ "$kind" = "debian" ]; then
-    if curl -fsS "https://sources.debian.org/api/src/${location}/" | grep -qF "\"version\":\"$ref\""; then
+    if curl -fsS "https://sources.debian.org/api/src/${location}/" | grep -F "\"version\":\"$ref\"" >/dev/null; then
       echo "OK $name $kind $ref"
     else
       echo "MISSING $name $kind $ref"

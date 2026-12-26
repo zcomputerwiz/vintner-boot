@@ -89,7 +89,7 @@ NAMES=() CMDS=() OUTS=() GROUPS_=()
 add_job() { NAMES+=("$1"); CMDS+=("$2"); OUTS+=("$3"); GROUPS_+=("$4"); }
 
 # lint.yml, step by step. Keep in step with that file.
-add_job shellcheck "git ls-files -z '*.sh' | xargs -0 -r shellcheck && ! git ls-files | grep -E '(^|/)ci/out/|[.]key\$|[.]fd\$'" "" lint
+add_job shellcheck "git ls-files -z '*.sh' | xargs -0 -r shellcheck && ci/lint/pipe-grep-q.sh && ! git ls-files | grep -E '(^|/)ci/out/|[.]key\$|[.]fd\$'" "" lint
 add_job go "cd src && test -z \"\$(gofmt -l .)\" && go vet ./... && go test -v ./... && go test -tags vintner_testpoints ./internal/testpoint/ && CGO_ENABLED=0 go build -o /dev/null ./cmd/vintner" "" lint
 add_job graphics-theme "bash ci/graphics/test-plymouth-theme.sh" "" lint
 # dpkg-buildpackage writes into the source tree and its parent: build in a
@@ -233,7 +233,7 @@ start_job() { # SLOT JOBINDEX
 	local name=${NAMES[$i]} cmd=${CMDS[$i]} out=${OUTS[$i]} log=$REPO/$RUN_DIR/${NAMES[$i]}.log
 	release_leftovers "$root"
 	if [ -n "$out" ] && [ "$KEEP_OUT" = no ]; then
-		if findmnt -rn -o TARGET | grep -q "^$root/$out/"; then
+		if findmnt -rn -o TARGET | grep "^$root/$out/" >/dev/null; then
 			finish_job "$k" "$i" FAIL 0 "could not unmount everything under $out"
 			return
 		fi

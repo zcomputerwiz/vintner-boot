@@ -364,7 +364,7 @@ write_stick() {
 	echo ""
 
 	# Check if target is mounted
-	if lsblk -rn -o MOUNTPOINTS "$dev" | grep -q '[^[:space:]]'; then
+	if lsblk -rn -o MOUNTPOINTS "$dev" | grep '[^[:space:]]' >/dev/null; then
 		echo "Error: Partitions on $dev are currently mounted! Unmount them before proceeding." >&2
 		exit 1
 	fi

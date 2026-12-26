@@ -145,7 +145,7 @@ boot() { # [qmp]: one boot, QMP commands from stdin; appends the booted test id 
 	# after clear-screen escapes on the serial terminal. They must not appear
 	# on an otherwise silent boot (R10, WO-0010 1.3). B6, B7 and B9 break the
 	# disk on purpose and set EXPECT_ERR.
-	if [ "$EXPECT_ERR" = 0 ] && sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$OUT/log" | grep -aq 'error:'; then
+	if [ "$EXPECT_ERR" = 0 ] && sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$OUT/log" | grep -a 'error:' >/dev/null; then
 		OK=0
 		echo "$SCEN boot $N: GRUB error on the serial console:" >&2
 		sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$OUT/log" | grep -a 'error:' >&2
@@ -451,7 +451,7 @@ f8_keys() {
 	for _ in $(seq 100); do key f8 true; key f8 false; sleep 0.2; done
 }
 boot qmp < <(f8_keys)
-sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$OUT/B26-f8-does-not-open-menu-on-bios-boot1.log" | grep -aq 'Recovery Console (backup)' && menu=shown || menu=hidden
+sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$OUT/B26-f8-does-not-open-menu-on-bios-boot1.log" | grep -a 'Recovery Console (backup)' >/dev/null && menu=shown || menu=hidden
 expect "menu after F8" "$menu" hidden
 end "os-2"
 slot_cfg "$BS" os-2 os-2 poweroff

@@ -207,7 +207,7 @@ boot
 r12() { tried && ! new_grub && came_through a && says "the new boot loader works and is in place" && [ "$(half_b)" = "$B" ] && [ "$(address)" = "$BIOS_BOOT_START" ]; }
 check 12-second-update "$(line)" r12
 boot
-r13() { came_through a && mtype -i "$DISK@@$BS_OFFSET" ::/grub/grubenv | grep -aqx 'VINTNER_TIMEOUT=1' && ! tried && ! new_grub && says "the boot loader is up to date" && [ "$(boot_sector)" = "$S" ]; }
+r13() { came_through a && mtype -i "$DISK@@$BS_OFFSET" ::/grub/grubenv | grep -ax 'VINTNER_TIMEOUT=1' >/dev/null && ! tried && ! new_grub && says "the boot loader is up to date" && [ "$(boot_sector)" = "$S" ]; }
 check 13-starts-by-itself "$(line)" r13
 
 # 5. A machine whose loader was installed before the support: core.img without the

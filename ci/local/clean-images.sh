@@ -34,7 +34,7 @@ if pgrep -f 'qemu-system-' >/dev/null 2>&1; then
 	echo "a QEMU is running; not deleting images it may be using" >&2
 	exit 1
 fi
-if findmnt -rn -o TARGET | grep -q "^$out/"; then
+if findmnt -rn -o TARGET | grep "^$out/" >/dev/null; then
 	echo "something is mounted under $out; unmount it first (see docs/local-testing.md)" >&2
 	exit 1
 fi
