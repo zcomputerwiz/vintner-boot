@@ -40,14 +40,13 @@ else
 	S=debian/build/shim
 	MIRROR=${VINTNER_MIRROR:-https://deb.debian.org/debian}
 	rm -rf "$S" && mkdir -p "$S/root"
-	curl -sSfL "$MIRROR/dists/trixie/main/binary-amd64/Packages.xz" | xz -dc > "$S/Packages"
+	sh recovery/fetch.sh -x "$MIRROR/dists/trixie/main/binary-amd64/Packages.xz" "$S/Packages"
 	: > "$S/versions"
 	for pkg in shim-signed shim-helpers-amd64-signed; do
 		field() { awk -v p="$pkg" -v f="$1:" '$1=="Package:"{cur=$2} cur==p && $1==f{print $2; exit}' "$S/Packages"; }
 		fn=$(field Filename)
 		[ -n "$fn" ] || { echo "stage-payloads: no $pkg in trixie" >&2; exit 1; }
-		curl -sSfL "$MIRROR/$fn" -o "$S/$pkg.deb"
-		echo "$(field SHA256)  $S/$pkg.deb" | sha256sum -c --quiet || { echo "stage-payloads: $pkg.deb does not match the Packages index" >&2; exit 1; }
+		sh recovery/fetch.sh -s "$(field SHA256)" "$MIRROR/$fn" "$S/$pkg.deb"
 		dpkg-deb -x "$S/$pkg.deb" "$S/root"
 		echo "$pkg $(field Version)" >> "$S/versions"
 	done

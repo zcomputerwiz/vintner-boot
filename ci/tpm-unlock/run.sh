@@ -25,7 +25,7 @@ RES=$OUT/results.tsv
 : > "$RES"
 
 # --- Debian trixie packages, unpacked without apt or root -------------------
-[ -s "$OUT/Packages" ] || curl -sSfL "$MIRROR/dists/trixie/main/binary-amd64/Packages.xz" | xz -dc > "$OUT/Packages"
+[ -s "$OUT/Packages" ] || sh recovery/fetch.sh -x "$MIRROR/dists/trixie/main/binary-amd64/Packages.xz" "$OUT/Packages"
 field() { # package field
 	awk -v p="$1" -v f="$2:" '$1=="Package:"{cur=$2} cur==p && $1==f{sub(/^[^ ]+ /,""); print; exit}' "$OUT/Packages"
 }
@@ -35,7 +35,7 @@ fetch() { # directory package...
 	for p; do
 		fn=$(field "$p" Filename)
 		[ -n "$fn" ] || { echo "no $p in trixie" >&2; exit 1; }
-		[ -f "$OUT/debs/${fn##*/}" ] || { curl -sSfL "$MIRROR/$fn" -o "$OUT/debs/part" && mv "$OUT/debs/part" "$OUT/debs/${fn##*/}"; }
+		sh recovery/fetch.sh -s "$(field "$p" SHA256)" "$MIRROR/$fn" "$OUT/debs/${fn##*/}"
 		dpkg-deb --fsys-tarfile "$OUT/debs/${fn##*/}" | tar -x --keep-directory-symlink --no-same-owner -C "$d"
 		echo "$p $(field "$p" Version)" >> "$OUT/versions.txt"
 	done

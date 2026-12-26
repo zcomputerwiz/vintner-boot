@@ -80,7 +80,7 @@ fi
 # --- 1. Debian trixie packages, unpacked without apt or root -----------------
 echo "=== Fetching Debian trixie packages ==="
 MIRROR=https://deb.debian.org/debian
-[ -f "ci/out/Packages" ] || curl -sSfL "$MIRROR/dists/trixie/main/binary-amd64/Packages.xz" | xz -dc > "ci/out/Packages"
+[ -s "ci/out/Packages" ] || sh recovery/fetch.sh -x "$MIRROR/dists/trixie/main/binary-amd64/Packages.xz" "ci/out/Packages"
 
 field() {
 	awk -v p="$1" -v f="$2:" '$1=="Package:"{cur=$2} cur==p && $1==f{sub(/^[^ ]+ /,""); print; exit}' "ci/out/Packages"
@@ -90,7 +90,7 @@ fetch() {
 	local fn
 	fn=$(field "$1" Filename)
 	[ -n "$fn" ] || { echo "no $1 in trixie" >&2; exit 1; }
-	[ -f "$DEBS/${fn##*/}" ] || curl -sSfL "$MIRROR/$fn" -o "$DEBS/${fn##*/}"
+	sh recovery/fetch.sh -s "$(field "$1" SHA256)" "$MIRROR/$fn" "$DEBS/${fn##*/}"
 	dpkg-deb -x "$DEBS/${fn##*/}" "$ROOT"
 	echo "$1 $(field "$1" Version)" >> "$VERSIONS"
 }

@@ -89,7 +89,7 @@ NAMES=() CMDS=() OUTS=() GROUPS_=()
 add_job() { NAMES+=("$1"); CMDS+=("$2"); OUTS+=("$3"); GROUPS_+=("$4"); }
 
 # lint.yml, step by step. Keep in step with that file.
-add_job shellcheck "git ls-files -z '*.sh' | xargs -0 -r shellcheck && ci/lint/pipe-grep-q.sh && ! git ls-files | grep -E '(^|/)ci/out/|[.]key\$|[.]fd\$'" "" lint
+add_job shellcheck "git ls-files -z '*.sh' | xargs -0 -r shellcheck && ci/lint/pipe-grep-q.sh && ci/lint/fetch-test.sh && ! git ls-files | grep -E '(^|/)ci/out/|[.]key\$|[.]fd\$'" "" lint
 add_job go "cd src && test -z \"\$(gofmt -l .)\" && go vet ./... && go test -v ./... && go test -tags vintner_testpoints ./internal/testpoint/ && CGO_ENABLED=0 go build -o /dev/null ./cmd/vintner" "" lint
 add_job graphics-theme "bash ci/graphics/test-plymouth-theme.sh" "" lint
 # dpkg-buildpackage writes into the source tree and its parent: build in a
