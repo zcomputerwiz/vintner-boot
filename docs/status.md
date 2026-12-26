@@ -6,7 +6,7 @@
 vintner status [--json]
 ```
 
-Flags: `--boot-storage`, `--state-dir`, `--efivars`, `--cmdline`, `--sig-enforce`, `--secureboot-dir` (tests and the recovery image; by default boot storage is mounted read-only from `vintner.bootstorage=` on the kernel command line). Without `--json` it prints a short summary for people.
+Flags: `--boot-storage`, `--state-dir`, `--efivars`, `--cmdline`, `--sig-enforce`, `--secureboot-dir`, `--payload-dir`, `--esp`, `--loader-state-file` (tests and the recovery image; by default boot storage is mounted read-only from `vintner.bootstorage=` on the kernel command line). Without `--json` it prints a short summary for people.
 
 ## Exit codes
 
@@ -51,6 +51,11 @@ Flags: `--boot-storage`, `--state-dir`, `--efivars`, `--cmdline`, `--sig-enforce
     "fell_back_from": null,
     "fell_back_attempts": null
   },
+  "updates": {                   // how far the installed package's parts are
+    "recovery": {"state": "waiting", "detail": "…"},
+    "loader": {"state": "current"}
+  },
+  "restart": {"needed": true, "reasons": ["recovery"]},
   "health": [], "healthy": true
 }
 ```
@@ -63,7 +68,29 @@ Flags: `--boot-storage`, `--state-dir`, `--efivars`, `--cmdline`, `--sig-enforce
 - **`machine_key`** says whether the machine key is trusted, for a product that warns the person before a restart ([`secure-boot.md`](secure-boot.md) §8.3). `enrolled`: it is in shim's MOK list (tier B) or the firmware's `db` (tier A). `pending` (tier B): MokManager asks for the one-time password at the next boot. `missing`: neither, so with Secure Boot on nothing vintner signed would start; in tier B `vintner secureboot request` writes a new request. `unknown`: it could not be checked, for example because the variables or the certificate cannot be read (run it as root). `null`: the tier has no machine key. It is read whether Secure Boot is on or off. `enrolled` is not a promise that the next boot works: the files on the ESP and the firmware's revocation list are not checked.
 - **`modules.out_of_tree`** says whether out-of-tree modules (DKMS) can load (WO-0010 5.3, [`secure-boot.md`](secure-boot.md) §9). With Secure Boot on the kernel loads only signed modules, and the key decides. In tiers A and B Debian 13's kernel trusts the machine key (through shim's MOK list in B, through `db` in A), so it is `allowed` while DKMS is configured to sign with it (the drop-in `vintner install` wrote, naming the key and the certificate of this installation), and `blocked` when it is not (the drop-in is missing, its key does not belong to its certificate, or the certificate is not the installation's); it is `unknown` for a user who cannot read the key, which is root's. In tier `none` there is no machine key, so it is `blocked`. With Secure Boot off it follows the kernel: `blocked` when the kernel enforces module signatures, `allowed` when the parameter reads back as off, `unknown` when it cannot be read. **`modules.requires_signature`** is `true` when Secure Boot is on (only signed modules load) and `null` otherwise. `reason` says why. The text view prints it.
 - **`generations[].stale`** is the manifest's flag, which only a publish recomputes. The **`health`** list therefore also has one `generation N is out of date: the module tree of <abi> changed since it was published (...)` line for the newest image of a kernel whose `/lib/modules/<abi>` no longer matches what it recorded (a DKMS build or removal; `--root` names the root to compare, default `/`). `vintner publish --kernel <abi>` publishes an image that records the current tree.
-- **`health`** is the reconciliation's and the health check's findings, the lines `vintner bless` prints. A `LoaderEntryOneShot` that `vintner next-boot` set is not one ([`next-boot.md`](next-boot.md)). The ESP is not scanned for side-loaded files: that needs a mount, and `bless` does it.
+- **`updates`** says how far the recovery image and the boot loader of the installed `vintner-platform` are ([`recovery-update.md`](recovery-update.md), [`loader-update.md`](loader-update.md)). `detail` is a sentence for people and can change; `state` is one of these words, and words are only ever added, so treat one that you do not know as `unknown`:
+
+  | `state` | Recovery image | Boot loader |
+  |---|---|---|
+  | `current` | both images are the package's | it is the package's |
+  | `waiting` | the next shutdown or restart writes one image | the next shutdown or restart prepares it, and the boot after that tries it |
+  | `trial` | the first image is new; the backup follows once the new one has started | the next boot tries it, or this boot did and is not confirmed yet |
+  | `failed` | not used | it did not start this machine and is not tried again; the old one stays |
+  | `blocked` | boot storage is too full | the machine key is not enrolled, the firmware has no boot entry for vintner, or the ESP is too full |
+  | `off` | not used | BIOS: updates are switched off, or the loader was installed without support for them |
+  | `none` | `vintner-platform` is not installed, or there are no two recovery images | `vintner-platform` is not installed |
+  | `unknown` | it could not be found out | the same |
+
+- **`restart`** says whether something waits for a restart. `reasons` holds words of this list, and words are only ever added:
+
+  | Reason | What waits |
+  |---|---|
+  | `image` | a newer image than the running one boots next, and it has not booted good yet: a kernel, driver or initramfs update |
+  | `recovery` | `updates.recovery` is `waiting` |
+  | `loader` | `updates.loader` is `waiting`, or `trial` before the boot that tries it |
+
+  A `blocked` or `failed` update is no reason, because a restart does not help. Neither is a newer image that used up its tries, or one that is `GOOD` when somebody chose an older one in the menu. There is no `image` reason on a recovery boot. vintner knows nothing of other packages that want a restart (`/run/reboot-required`): the product adds those.
+- **`health`** is the reconciliation's and the health check's findings, the lines `vintner bless` prints. A `LoaderEntryOneShot` that `vintner next-boot` set is not one ([`next-boot.md`](next-boot.md)). The ESP is not scanned for side-loaded files: `bless` does it.
 
 ## How the booted image is found
 
@@ -73,6 +100,8 @@ Flags: `--boot-storage`, `--state-dir`, `--efivars`, `--cmdline`, `--sig-enforce
 Existing BIOS installations need a refreshed loader payload to get the token.
 
 ## Mounting
+
+For `updates.loader` on UEFI, `status` also mounts the ESP read-only when `vintner-platform` is installed. A failure there gives the state `unknown` and never fails the report.
 
 `status` mounts boot storage read-only on demand, as `publish` mounts it read-write. The kernel cannot hold both at once, and the loser gets EBUSY. Every on-demand mount (`bootstorage.Mount`) therefore retries on EBUSY for up to a minute before it fails (a reader on a slow or loaded machine can hold the mount for many seconds, and the bless at boot must wait for it), so a product that polls `status` during a kernel upgrade does not make the publish fail, and the reverse. A read-only mount (boot storage, and the ESP that `menu-timeout`, `bless` and `status` read) that meets a read-write mount held for good by something else, such as `/boot/efi` in fstab or systemd-gpt-auto's `/efi`, gets EBUSY however long it waits. It then binds that existing mount at its own mount point and remounts the bind read-only: the other mount is not touched and vintner still cannot write through its own (`bootstorage.mountReadOnly`).
 

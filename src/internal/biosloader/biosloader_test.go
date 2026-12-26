@@ -179,6 +179,14 @@ func (m *machine) confirm(want string) {
 	}
 }
 
+// is checks what a product is told.
+func (m *machine) is(want string, restart bool) {
+	m.t.Helper()
+	if s, err := Check(context.Background(), m.o); err != nil || s.State != want || s.Restart != restart {
+		m.t.Fatalf("Check: %+v, %v; want %s, restart %v", s, err, want, restart)
+	}
+}
+
 func (m *machine) booted(want string) {
 	m.t.Helper()
 	if got := m.boot(); got != want {
@@ -193,8 +201,11 @@ func TestUpdateIsTriedOnceAndThenPutInPlace(t *testing.T) {
 	// Three updates: the halves take turns.
 	old := "one"
 	for _, v := range []string{"two", "tri", "for"} {
+		m.is("current", false)
 		m.pkg(v)
+		m.is("waiting", true)
 		m.stage("the next boot tries it once")
+		m.is("trial", true)
 		if _, now := m.starts(0); now != old {
 			t.Fatalf("the boot sector starts %q before the trial", now)
 		}
@@ -204,7 +215,9 @@ func TestUpdateIsTriedOnceAndThenPutInPlace(t *testing.T) {
 		if m.request() != "" {
 			t.Fatal("the request is still there")
 		}
+		m.is("trial", false)
 		m.confirm("works and is in place")
+		m.is("current", false)
 		m.stage("up to date")
 		m.booted(v)
 		m.confirm("")
@@ -220,7 +233,9 @@ func TestALoaderThatHangsIsGivenUp(t *testing.T) {
 	m.hangs = true
 	m.booted("")
 	m.booted("one") // off and on
+	m.is("failed", false)
 	m.confirm("the old one stays")
+	m.is("failed", false)
 	m.booted("one")
 	m.confirm("")
 	m.stage("not tried again")

@@ -59,33 +59,8 @@ func (p *Payload) Path(rel string) string { return filepath.Join(p.Dir, filepath
 // where a listed file is missing or differs, a file is not listed, or a file a
 // deployment needs is absent.
 func Open(dir string) (*Payload, error) {
-	mf, err := os.Open(filepath.Join(dir, "MANIFEST"))
+	p, err := List(dir)
 	if err != nil {
-		return nil, fmt.Errorf("payload: %w (is vintner-platform installed?)", err)
-	}
-	defer mf.Close()
-
-	p := &Payload{Dir: dir, Files: map[string]string{}}
-	sc := bufio.NewScanner(mf)
-	for n := 1; sc.Scan(); n++ {
-		line := sc.Text()
-		if line == "" {
-			continue
-		}
-		sum, name, ok := strings.Cut(line, "  ")
-		if !ok || len(sum) != 64 {
-			return nil, fmt.Errorf("payload: MANIFEST line %d is not \"<sha256>  <path>\"", n)
-		}
-		name = strings.TrimPrefix(name, "./")
-		if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "..") {
-			return nil, fmt.Errorf("payload: MANIFEST line %d names the path %q", n, name)
-		}
-		if _, dup := p.Files[name]; dup {
-			return nil, fmt.Errorf("payload: MANIFEST lists %s twice", name)
-		}
-		p.Files[name] = strings.ToLower(sum)
-	}
-	if err := sc.Err(); err != nil {
 		return nil, err
 	}
 
@@ -129,6 +104,42 @@ func Open(dir string) (*Payload, error) {
 	}
 	if v, err := os.ReadFile(filepath.Join(dir, "VERSIONS")); err == nil {
 		p.Versions = string(v)
+	}
+	return p, nil
+}
+
+// List reads dir/MANIFEST and looks at none of the files. It is for a program that
+// only compares versions and must not take the time to read them all. Nothing may be
+// deployed from the result.
+func List(dir string) (*Payload, error) {
+	mf, err := os.Open(filepath.Join(dir, "MANIFEST"))
+	if err != nil {
+		return nil, fmt.Errorf("payload: %w (is vintner-platform installed?)", err)
+	}
+	defer mf.Close()
+
+	p := &Payload{Dir: dir, Files: map[string]string{}}
+	sc := bufio.NewScanner(mf)
+	for n := 1; sc.Scan(); n++ {
+		line := sc.Text()
+		if line == "" {
+			continue
+		}
+		sum, name, ok := strings.Cut(line, "  ")
+		if !ok || len(sum) != 64 {
+			return nil, fmt.Errorf("payload: MANIFEST line %d is not \"<sha256>  <path>\"", n)
+		}
+		name = strings.TrimPrefix(name, "./")
+		if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "..") {
+			return nil, fmt.Errorf("payload: MANIFEST line %d names the path %q", n, name)
+		}
+		if _, dup := p.Files[name]; dup {
+			return nil, fmt.Errorf("payload: MANIFEST lists %s twice", name)
+		}
+		p.Files[name] = strings.ToLower(sum)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
 	}
 	return p, nil
 }

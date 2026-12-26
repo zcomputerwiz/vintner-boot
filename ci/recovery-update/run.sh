@@ -195,6 +195,12 @@ prepare ask
 boot
 r1() { os_booted && grep -aqx 'SERVICE: active' "$LOG" && versions "$V1" "$V1" && says "not now: the next boot is meant for the recovery image"; }
 check 1-not-while-asked-for "$(line)" r1
+LOADER=current
+[ "$FIRMWARE" = uefi ] || LOADER=off
+told() { # state of the recovery update, reasons for a restart: what a product reads
+	grep -a '^STATUS: ' "$LOG" | grep -aF "\"updates\":{\"recovery\":{\"state\":\"$1\"" | grep -aF "\"loader\":{\"state\":\"$LOADER\"" | grep -aqF "$2"
+}
+check 1b-product-is-told "the recovery image waits for a restart" told waiting '"restart":{"needed":true,"reasons":["recovery"]}'
 keymap() { mtype -i "$BS" ::/vintner/state/recovery-keymap 2>/dev/null || true; }
 r1a() { says "recovery uses the keyboard layout de-nodeadkeys now" && [ "$(keymap)" = de-nodeadkeys ]; }
 check 1a-keyboard-layout-passed-on "on boot storage: $(keymap)" r1a
@@ -230,6 +236,7 @@ prepare ask
 boot
 r5() { os_booted && versions "$V2" "$V1" && says "the recovery image is up to date; the backup keeps the version before it"; }
 check 5-backup-waits "$(line)" r5
+check 5b-product-is-told "no restart helps the backup" told trial '"restart":{"needed":false,"reasons":[]}'
 boot
 check 6-new-recovery-starts "recovery A, version $V2" recovery_ran a "$V2"
 boot
@@ -252,6 +259,7 @@ prepare ask
 boot
 r11() { os_booted && says "the recovery images are up to date"; }
 check 11-up-to-date "$(line)" r11
+check 11b-product-is-told "all in place" told current '"restart":{"needed":false,"reasons":[]}'
 boot
 check 12-rewritten-recovery-starts "recovery A, version $V2" recovery_ran a "$V2"
 

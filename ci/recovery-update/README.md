@@ -7,6 +7,7 @@ The newer package is the package under test with another recovery version (`ci/l
 | Row | What must happen |
 |---|---|
 | 1 | Somebody asked for recovery at the next boot: the shutdown leaves the images alone. The service was started by the boot |
+| 1b, 5b, 11b | `vintner status --json` tells a product the state of the update and whether a restart helps: `waiting`, `trial`, `current` ([`docs/status.md`](../../docs/status.md)) |
 | 1a | The keyboard layout, which was set after the install, is on boot storage since that shutdown |
 | 2 | The installed recovery A starts |
 | 2b | It uses that layout |

@@ -19,6 +19,7 @@ import (
 	"github.com/zcomputerwiz/vintner-boot/src/internal/payload"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/payload/payloadtest"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/publish"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/state"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/uki"
 )
 
@@ -239,6 +240,26 @@ func (x *machine) want(when, a, b string) {
 	}
 }
 
+// check compares what a product is told, from the files and from a scan of them.
+func (x *machine) check(p *payload.Payload, want string, restart bool) {
+	x.t.Helper()
+	m, err := manifest.Load(x.p("vintner/state"))
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	v, err := state.Scan(x.dir)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	for _, view := range []*state.View{nil, v} {
+		o := x.options(p)
+		o.View = view
+		if s, err := Check(o, m); err != nil || s.State != want || s.Restart != restart {
+			x.t.Errorf("Check: %+v, %v; want %s, restart %v", s, err, want, restart)
+		}
+	}
+}
+
 func (x *machine) recoveryStarts(slot, version string) {
 	x.t.Helper()
 	f := filepath.Join(x.t.TempDir(), "version")
@@ -266,6 +287,12 @@ func TestSlotsTakeTurns(t *testing.T) {
 			}
 			x.want(msg, a, b)
 		}
+		word := func(p *payload.Payload, want string, restart bool) {
+			t.Helper()
+			x.check(p, want, restart)
+		}
+		word(v1, "current", false)
+		word(v2, "waiting", true)
 		if firmware != "bios" { // the counter starts afresh with the new image
 			os.Rename(x.p("EFI/Linux/vintner-recovery-a+3-0.efi"), x.p("EFI/Linux/vintner-recovery-a+0-3.efi"))
 		}
@@ -286,8 +313,10 @@ func TestSlotsTakeTurns(t *testing.T) {
 			}
 		}
 		step(v2, "until this one has started once", "v2", "v1")
+		word(v2, "trial", false)
 		step(v3, "image a is now v3", "v3", "v1") // v2 never started: the backup stays
 		x.recoveryStarts("a", "v3")
+		word(v3, "waiting", true)
 		step(v3, "image b is now v3 (it was v1)", "v3", "v3")
 		step(v3, "up to date", "v3", "v3")
 		step(v4, "image a is now v4", "v4", "v3")
@@ -445,6 +474,9 @@ func TestNotNow(t *testing.T) {
 		t.Errorf("%q %v", msg, err)
 	}
 	x.want("no room", "v1", "v1")
+	if s, err := Check(o, m); err != nil || s.State != "blocked" || s.Restart {
+		t.Errorf("Check without room: %+v %v", s, err)
+	}
 }
 
 func TestRecordStartOutsideARecoveryImage(t *testing.T) {

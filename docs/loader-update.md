@@ -41,7 +41,7 @@ It says why, and tries again at the next shutdown:
 | `vintner loader-update stage [--retry]` | Step 1 now. `--at-shutdown` does nothing unless the system is stopping |
 | `vintner loader-update confirm` | Step 2 or 3 |
 
-A product needs to call none of them. The state between boots is in `/var/lib/vintner/loader-update.json`.
+A product needs to call none of them: `vintner status --json` says how far the update is (`updates.loader`, [`status.md`](status.md)). The state between boots is in `/var/lib/vintner/loader-update.json`.
 
 ## Not covered
 
