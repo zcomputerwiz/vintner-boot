@@ -996,6 +996,46 @@ func TestGarbageCollectionKeepsRunningImage(t *testing.T) {
 	}
 }
 
+// The hooks of packages that are changed from the recovery image, in a chroot of the
+// installed system, must publish nothing and must not fail those packages.
+func TestPublishDoesNothingFromRecovery(t *testing.T) {
+	for _, slot := range []string{"a", "b"} {
+		rootDir, bootStorageDir, m := setupTestEnv(t, "both")
+		abi := "6.12-base"
+		setupKernelFiles(t, rootDir, abi)
+		cmdline := filepath.Join(t.TempDir(), "cmdline")
+		line := "console=tty0 vintner.recovery=" + slot + " vintner.bootstorage=PARTUUID=" + m.BootStorage.PartUUID + "\n"
+		if err := os.WriteFile(cmdline, []byte(line), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		state := func() string {
+			var b strings.Builder
+			_ = filepath.Walk(bootStorageDir, func(p string, i os.FileInfo, err error) error {
+				if err == nil && i.Mode().IsRegular() {
+					data, _ := os.ReadFile(p)
+					fmt.Fprintf(&b, "%s %x\n", p, data)
+				}
+				return nil
+			})
+			return b.String()
+		}
+		before := state()
+		var out bytes.Buffer
+		res, err := Publish(context.Background(), Options{
+			KernelABI: abi, BootStorageDir: bootStorageDir, RootDir: rootDir, CmdlineFile: cmdline,
+			LockFile:     filepath.Join(t.TempDir(), "publish.lock"),
+			PackageQuery: mockPackageQuery{pkg: "linux-image-" + abi, ver: "6.12-1"}, UKIBuilder: mockUKIBuilder{},
+			DiskSpaceChecker: mockDiskChecker{free: 100 * 1024 * 1024}, Stdout: &out,
+		})
+		if err != nil || !res.Unchanged || !strings.Contains(out.String(), "nothing is published") {
+			t.Errorf("recovery %s: %+v, %v, %q", slot, res, err, out.String())
+		}
+		if state() != before {
+			t.Errorf("recovery %s: boot storage changed", slot)
+		}
+	}
+}
+
 func TestNotVintnerSystem(t *testing.T) {
 	tmpDir := t.TempDir()
 	opts := Options{

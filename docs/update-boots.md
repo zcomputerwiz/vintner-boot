@@ -24,4 +24,13 @@ If the service itself fails, the update goes on, and the start costs a try.
 
 A product that needs two update starts in a row can have them: the second one costs a try, and the good start after it gives all of them back.
 
+## Packages changed from the recovery image
+
+A product's recovery can change packages of the installed system in a chroot, for example to remove the last update. The hooks of the packages run there too, but `vintner publish` does nothing when the running kernel was started as a recovery image (`vintner.recovery=` on its command line): it says so and exits 0, so that no package fails.
+
+The images on boot storage stay as they were. They hold the kernel and the initramfs from before the change, so:
+
+- Remove no kernel, no headers and no DKMS package this way. The image that starts next would not find its modules.
+- After the next good start the product runs `vintner publish --kernel <version>` once for the newest installed kernel. It publishes a new image when the initramfs differs and does nothing when it does not.
+
 Tested by `src/cmd/vintner` (`TestUpdateBoot…`) and by [`ci/update-boot`](../ci/update-boot/README.md), on UEFI and BIOS.

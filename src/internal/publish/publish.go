@@ -586,6 +586,16 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 		fmt.Fprintln(stdout, "vintner publish: not a vintner system (no vintner.bootstorage=)")
 		return &Result{Unchanged: true}, nil
 	}
+	// From a recovery image somebody repairs the installed system in a chroot, and the
+	// hooks of its packages run there. Recovery can be older than that system and does
+	// not know whether the result starts, so it makes no generation: the installed
+	// system does, after its next good boot (docs/update-boots.md).
+	for _, f := range strings.Fields(bootCmdline) {
+		if strings.HasPrefix(f, "vintner.recovery=") {
+			fmt.Fprintf(stdout, "vintner publish: this is the recovery image: nothing is published. After the next good start of the system run: vintner publish --kernel %s\n", abi)
+			return &Result{Unchanged: true}, nil
+		}
+	}
 	running := runningGeneration(bootCmdline, opts.EfivarsDir)
 
 	initrdPath := filepath.Join(rootDir, "boot", "initrd.img-"+abi)
