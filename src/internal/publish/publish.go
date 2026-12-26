@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -1129,6 +1130,11 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 		// never goes), then check again. Never more than the later collection
 		// removes, so a publish that still fails leaves what a collection leaves.
 		_, gone, _ := state.Keep(m)
+		for _, g := range neverStarted(m, bootStorageDir, abi, g, running) {
+			if !slices.Contains(gone, g) {
+				gone = append(gone, g)
+			}
+		}
 		var early []int
 		for _, g := range gone {
 			if g != running {
@@ -1468,6 +1474,51 @@ func runningGeneration(cmdline, efivarsDir string) int {
 	return 0
 }
 
+// neverStarted lists the images of a kernel that are older than generation newer and
+// that no boot has tried yet. A new image of that kernel replaces them: one run of the
+// package manager often builds the initramfs of a kernel twice, once with the kernel
+// and once at the end for the other packages, and the first of the two images says
+// nothing that the second does not. An image that a boot has tried stays, because its
+// counter is how a product learns that it failed.
+func neverStarted(m *manifest.Manifest, bootStorageDir, abi string, newer, running int) []int {
+	var out []int
+	for _, img := range m.Images {
+		if img.Generation < newer && img.Generation != running && img.Kernel.ABI == abi && img.State == "TRYING" && img.FirstGood == nil &&
+			hasAllTries(m, bootStorageDir, img.Generation) {
+			out = append(out, img.Generation)
+		}
+	}
+	return out
+}
+
+// hasAllTries says whether the counters of a generation are as the publisher left
+// them. A counter that cannot be read is not.
+func hasAllTries(m *manifest.Manifest, bootStorageDir string, g int) bool {
+	if m.Firmware == "uefi" || m.Firmware == "both" {
+		stem := fmt.Sprintf("vintner-os-%d", g)
+		name, err := bls.FindConf(filepath.Join(bootStorageDir, "loader", "entries"), stem)
+		if err != nil {
+			name, err = bls.Find(filepath.Join(bootStorageDir, "EFI", "Linux"), stem)
+		}
+		if err != nil {
+			return false
+		}
+		if e, ok := bls.ParseAny(filepath.Base(name)); !ok || !e.Counted || e.Left != m.Tries || e.Done != 0 {
+			return false
+		}
+	}
+	if m.Firmware == "bios" || m.Firmware == "both" {
+		env, err := grubenv.Read(filepath.Join(bootStorageDir, "grub", "grubenv"))
+		if err != nil {
+			return false
+		}
+		if v, _ := env.Get(fmt.Sprintf("VINTNER_T_%d", g)); v != strings.Repeat("x", m.Tries) {
+			return false
+		}
+	}
+	return true
+}
+
 func finishPublish(stdout, stderr io.Writer, m *manifest.Manifest, stateDir, bootStorageDir, rootDir string, currentGen, running int, unchanged bool) (*Result, error) {
 	// 12. Stale flags.
 	flagsChanged := false
@@ -1503,6 +1554,18 @@ func finishPublish(stdout, stderr io.Writer, m *manifest.Manifest, stateDir, boo
 	}
 	if overBudget {
 		fmt.Fprintln(stderr, "vintner publish: image budget exceeded")
+	}
+	for _, img := range m.Images {
+		if img.Generation != currentGen || img.State != "TRYING" {
+			continue
+		}
+		for _, g := range neverStarted(m, bootStorageDir, img.Kernel.ABI, currentGen, running) {
+			if i := slices.Index(keep, g); i >= 0 {
+				keep = slices.Delete(keep, i, i+1)
+				remove = append(remove, g)
+			}
+		}
+		break
 	}
 
 	if err := removeGenerations(stdout, m, stateDir, bootStorageDir, remove); err != nil {

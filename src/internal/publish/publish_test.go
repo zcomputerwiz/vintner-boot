@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -935,6 +936,85 @@ func TestGarbageCollectionRemovesDuplicateCountedUKIs(t *testing.T) {
 	for _, img := range got.Images {
 		if img.Generation == 1 {
 			t.Fatal("generation 1 record was not removed")
+		}
+	}
+}
+
+// One run of the package manager can build the initramfs of a new kernel twice. The
+// second image replaces the first, unless a boot has tried that one.
+func TestANewImageReplacesOneThatNoBootTried(t *testing.T) {
+	for _, firmware := range []string{"uefi", "bios", "both"} {
+		for name, c := range map[string]struct {
+			between func(t *testing.T, bs string, opts *Options) // after generation 2
+			want    []int
+		}{
+			"never started": {func(*testing.T, string, *Options) {}, []int{1, 3}},
+			"tried once": {func(t *testing.T, bs string, _ *Options) {
+				if firmware != "bios" {
+					from, err := bls.Find(filepath.Join(bs, "EFI/Linux"), "vintner-os-2")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(filepath.Join(bs, "EFI/Linux", filepath.Base(from)), filepath.Join(bs, "EFI/Linux/vintner-os-2+2-1.efi")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if firmware != "uefi" {
+					p := filepath.Join(bs, "grub/grubenv")
+					env, err := grubenv.Read(p)
+					if err != nil {
+						t.Fatal(err)
+					}
+					env.Set("VINTNER_T_2", "xx")
+					if err := grubenv.Write(p, env); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}, []int{1, 2, 3}},
+			"running": {func(_ *testing.T, _ string, o *Options) { o.CmdlineContent += " vintner.image=os-2" }, []int{1, 2, 3}},
+			"another kernel": {func(t *testing.T, _ string, o *Options) {
+				setupKernelFiles(t, o.RootDir, "6.13-new")
+				o.KernelABI = "6.13-new"
+			}, []int{1, 2, 3}},
+		} {
+			rootDir, bs, m := setupTestEnv(t, firmware)
+			abi := "6.12-new"
+			setupKernelFiles(t, rootDir, abi)
+			opts := Options{KernelABI: abi, BootStorageDir: bs, RootDir: rootDir, CmdlineContent: m.Images[0].Cmdline,
+				LockFile: filepath.Join(t.TempDir(), "publish.lock"), EfivarsDir: t.TempDir(), Layout: LayoutSeparate,
+				PackageQuery: mockPackageQuery{pkg: "pkg", ver: "1"}, UKIBuilder: mockUKIBuilder{}, DiskSpaceChecker: mockDiskChecker{free: 100 << 20}}
+			if _, err := Publish(context.Background(), opts); err != nil {
+				t.Fatal(err)
+			}
+			c.between(t, bs, &opts)
+			if err := os.WriteFile(filepath.Join(rootDir, "boot", "initrd.img-"+opts.KernelABI), []byte("built again"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Publish(context.Background(), opts); err != nil {
+				t.Fatal(err)
+			}
+			got, err := manifest.Load(filepath.Join(bs, "vintner", "state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gens []int
+			for _, img := range got.Images {
+				gens = append(gens, img.Generation)
+			}
+			slices.Sort(gens)
+			if !slices.Equal(gens, c.want) {
+				t.Errorf("%s, %s: generations %v, want %v", firmware, name, gens, c.want)
+			}
+			if firmware != "bios" {
+				if _, err := bls.Find(filepath.Join(bs, "EFI/Linux"), "vintner-os-2"); (err == nil) != slices.Contains(c.want, 2) {
+					t.Errorf("%s, %s: the UKI of generation 2: %v", firmware, name, err)
+				}
+			}
+			if firmware != "uefi" {
+				if _, err := os.Stat(filepath.Join(bs, "vintner/bios/os-2")); (err == nil) != slices.Contains(c.want, 2) {
+					t.Errorf("%s, %s: the slot of generation 2: %v", firmware, name, err)
+				}
+			}
 		}
 	}
 }

@@ -55,6 +55,8 @@ Garbage collection runs after a successful publish and never touches recovery im
 3. the newest image, when it is `TRYING`: it is the one the loader tries next. An older `TRYING` image that a newer publish superseded has not booted and is not a fallback worth its room: it is an ordinary image under rule 4, and goes once it falls outside the `retain` newest;
 4. further images, newest first, until `retain` images remain.
 
+A new `TRYING` image replaces the older ones of the same kernel ABI that no boot has tried (`TRYING`, no `first_good`, all tries left on every firmware of the installation), also when the rules above would keep them. One run of the package manager often builds an initramfs twice, with the kernel and again at its end for other packages, and would otherwise leave two untried images in the menu and take room from good ones. An image that a boot has tried stays under the rules above.
+
 It also never removes the running image: the generation named by the BIOS loader's `vintner.image=os-<g>` token or by systemd-boot's `LoaderEntrySelected` (a variant counts as its generation). On its last try reconciliation marks it `FAILED` before bless runs, and bless still needs its files and record. It is kept outside the `retain` budget.
 
 `FAILED` images go first, then the oldest. Before removing an image it drops that image's kernel package from the `APT::NeverAutoRemove` list (architecture §6 step 8). If rules 1 to 3 would keep more than `retain` images, it keeps them all and reports the image budget as exceeded.
