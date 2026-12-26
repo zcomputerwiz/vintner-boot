@@ -4,7 +4,7 @@
 # Boots that only install updates, in systemd's offline update mode, on an installed
 # machine (docs/update-boots.md): such a boot costs the image no try and does not mark
 # it GOOD, and an update that hangs still ends in recovery. Then such boots install newer
-# versions of vintner-core, with power cuts. See README.md for the rows.
+# versions of vintner-core, with power cuts, and the last release. See README.md for the rows.
 #
 # Requires: what ci/lib/vintner-base.sh does; the packages of ci/package/build-debs.sh
 # (VINTNER_DEBS, default ci/out/vintner-debs).
@@ -171,7 +171,7 @@ cp --sparse=always "$BASE_RAW" "$DISK"
 [ "$FIRMWARE" = bios ] || cp "${CODE_FD/_CODE/_VARS}" "$VARS"
 LOOP=$(sudo losetup -f --show -o "$((ROOT_START * 512))" --sizelimit "$((ROOT_SECTORS * 512))" "$DISK")
 sudo mount "$LOOP" "$MNT"
-for n in 2 3 4; do # the package under test, with a higher version and the power cuts built in
+for n in 2 3 4 6; do # the package under test, with a higher version and the power cuts built in
 	rm -rf "$OUT/core"
 	dpkg-deb -R "$CORE" "$OUT/core"
 	sed -i "s/^Version: .*/&+update$n/" "$OUT/core/DEBIAN/control"
@@ -179,6 +179,12 @@ for n in 2 3 4; do # the package under test, with a higher version and the power
 	dpkg-deb --root-owner-group -b "$OUT/core" "$OUT/core$n.deb" >/dev/null
 	sudo cp "$OUT/core$n.deb" "$MNT/root/"
 done
+rm -rf "$OUT/core" # the last release
+dpkg-deb -R "$CORE" "$OUT/core"
+sed -i "s/^Version: .*/Version: 0~previous/" "$OUT/core/DEBIAN/control"
+PREVIOUS=$(ci/lib/previous-release.sh "$OUT/core" "$OUT/previous")
+dpkg-deb --root-owner-group -b "$OUT/core" "$OUT/core5.deb" >/dev/null
+sudo cp "$OUT/core5.deb" "$MNT/root/"
 sudo touch "$MNT/etc/cloud/cloud-init.disabled"
 sudo ln -sf /dev/null "$MNT/etc/systemd/system/serial-getty@ttyS0.service"
 sudo chmod 0755 "$MNT/etc/kernel/postinst.d/zz-vintner" "$MNT/etc/initramfs/post-update.d/zz-vintner"
@@ -220,7 +226,6 @@ export DEBIAN_FRONTEND=noninteractive LC_ALL=C
 rm /system-update
 sync
 case $(cat /root/do) in
-	2) dpkg -i /root/core2.deb ;;
 	3) VINTNER_TEST_INTERRUPT=renamed dpkg -i /root/core3.deb ;;
 	4)
 		dpkg --unpack /root/core4.deb
@@ -229,6 +234,7 @@ case $(cat /root/do) in
 		echo b > /proc/sysrq-trigger
 		sleep 60
 		;;
+	*) dpkg -i "/root/core$(cat /root/do).deb" ;;
 esac
 echo "INSTALLED: $?"
 . /root/report UPDATE
@@ -274,7 +280,7 @@ if found is None:
     sys.exit(1)
 s = found
 states = {g["generation"]: g["state"] for g in s["generations"]}
-sys.exit(not eval(sys.argv[3], {"s": s, "states": states, "booted": s["booted"]["generation"], "reasons": s["restart"]["reasons"]}))
+sys.exit(not eval(sys.argv[3], {"s": s, "states": states, "booted": s["booted"]["generation"], "reasons": s.get("restart", {}).get("reasons")}))
 EOF
 }
 brief() { grep -aoE '"booted":\{"kind":"[a-z]*","generation":[0-9]*' "$LOG" | tail -n 1; grep -aoE '"restart":\{[^}]*\}' "$LOG" | tail -n 1; }
@@ -318,14 +324,31 @@ r13() {
 		seen "VERSION: $V1+update4 installed" && told AFTERWARDS 'states[booted] == "GOOD" and states[max(states)] == "TRYING" and reasons == ["image"]'
 }
 check 13-next-start-finishes-it "$(grep -aE '^(FINISHED|VERSION): ' "$LOG" | paste -sd' '); $(brief | paste -sd' ')" r13
+ask 5
 boot
 r14() { seen "ORDINARY: bless=active update-boot=inactive" && told ORDINARY 'booted == max(states) and states[booted] == "GOOD" and "TRYING" not in states.values() and s["healthy"]'; }
 check 14-newest-image-is-good "$(brief | paste -sd' ')" r14
 r15() { [ "$(recovery_sum)" = "$KEPT" ]; }
 check 15-loaders-and-recovery-untouched "byte for byte the same after all of it" r15
 
+# 4. The last release is put back over the version under test, and has to work with the
+# state that it left. Then the version under test comes again.
+boot
+r16() { seen "INSTALLED: 0" && seen "VERSION: 0~previous installed" && told UPDATE 'states[booted] == "GOOD" and states[max(states)] == "TRYING"'; }
+check 16-last-release-put-back "$PREVIOUS published an image; $(brief | paste -sd' ')" r16
+ask 6
+boot
+r17() { seen "VERSION: 0~previous installed" && grep -aq '^ORDINARY: bless=active ' "$LOG" && told ORDINARY 'booted == max(states) and states[booted] == "GOOD" and s["healthy"]'; }
+check 17-its-image-is-good "$(brief | paste -sd' ')" r17
+boot
+r18() { seen "INSTALLED: 0" && seen "VERSION: $V1+update6 installed" && told UPDATE 'states[booted] == "GOOD" and states[max(states)] == "TRYING"'; }
+check 18-updated-again "$(brief | paste -sd' ')" r18
+boot
+r19() { seen "ORDINARY: bless=active update-boot=inactive" && told ORDINARY 'booted == max(states) and states[booted] == "GOOD" and s["healthy"]' && [ "$(recovery_sum)" = "$KEPT" ]; }
+check 19-newest-image-is-good "loaders and recovery still the same; $(brief | paste -sd' ')" r19
+
 rm -f "$DISK" "$BASE_RAW" "$OUT"/core[0-9].deb
-rm -rf "$OUT/core"
+rm -rf "$OUT/core" "$OUT/previous"
 if [ "$FAILED" != 0 ]; then
 	echo "FAIL: $FAILED row(s) failed, see $ROWS"
 	exit 1
