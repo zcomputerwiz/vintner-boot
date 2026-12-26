@@ -1,6 +1,6 @@
 # Updates at shutdown
 
-Two services change boot files while the system stops: `vintner-recovery-update.service` ([`recovery-update.md`](recovery-update.md)) and after it `vintner-loader-update.service` ([`loader-update.md`](loader-update.md)). Most shutdowns have nothing to update. This page is for a product that shows a shutdown screen or decides about power.
+Two services change boot files while the system stops: `vintner-recovery-update.service` ([`recovery-update.md`](recovery-update.md)) and after it `vintner-loader-update.service` ([`loader-update.md`](loader-update.md)). Most shutdowns have nothing to update. Installing packages in a start of its own is another matter: [`update-boots.md`](update-boots.md). This page is for a product that shows a shutdown screen or decides about power.
 
 ## Progress
 

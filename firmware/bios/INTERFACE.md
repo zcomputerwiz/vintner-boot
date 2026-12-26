@@ -112,7 +112,7 @@ The variable leaves the grubenv in the same `save_env` as the counter write, so 
 
 ## Re-arm (bless)
 
-After `boot-complete.target`, the vintner bless service reads `VINTNER_BOOTED`. If it is a generation, the service sets `VINTNER_T_<gen>` back to the configured number of tries and removes `VINTNER_BOOTED`. The recovery image does the same for `VINTNER_T_RA` once its own early checks pass. An image that fails N consecutive boots therefore becomes bad even if it was good before.
+After `boot-complete.target`, the vintner bless service reads `VINTNER_BOOTED`. If it is a generation, the service sets `VINTNER_T_<gen>` back to the configured number of tries and removes `VINTNER_BOOTED`. The recovery image does the same for `VINTNER_T_RA` once its own early checks pass. An image that fails N consecutive boots therefore becomes bad even if it was good before. A boot that only installs updates never reaches that target: there `vintner bless --update-boot` adds the one `x` of this boot back and removes `VINTNER_BOOTED` ([`docs/update-boots.md`](../../docs/update-boots.md)).
 
 ## Publisher
 
