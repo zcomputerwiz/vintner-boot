@@ -1,0 +1,5 @@
+# The last stable release: the commit that ci/lib/previous-release.sh compares with.
+# Every release puts its own commit here, in the first change after it
+# (docs/packaging.md, "Releases"). There is no release yet: this is the main branch
+# before the update boots.
+2025ecdd7e53185474eb349137430838995a8555

@@ -20,6 +20,10 @@
 | 13 | The start after it is good with the unpacked `vintner`, `dpkg --configure -a` finishes, and the new image waits for a restart |
 | 14 | It starts and is good, and the health report is empty |
 | 15 | The boot loaders, their settings and both recovery images are byte for byte as before row 8 |
+| 16 | The last release ([`ci/previous-release`](../previous-release)) is installed over the version under test. It reads the state that this version left and publishes an image |
+| 17 | That image starts, and the last release marks it `GOOD` and reports no problem |
+| 18 | The version under test is installed again and publishes an image |
+| 19 | That image is good too, and the files of row 15 are still the same |
 
 Without the service row 2 fails with two tries left. If every update start got its try back, rows 6 and 7 would fail: the machine would start the hanging update for ever.
 
