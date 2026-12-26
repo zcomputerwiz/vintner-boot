@@ -14,11 +14,11 @@ if [ -f "${IMAGE_PATH}" ]; then
   echo "Image ${IMAGE_NAME} already cached."
 else
   echo "Downloading ${IMAGE_NAME}..."
-  curl -sSfL "${BASE_URL}/${IMAGE_NAME}" -o "${IMAGE_PATH}"
+  sh recovery/fetch.sh "${BASE_URL}/${IMAGE_NAME}" "${IMAGE_PATH}"
 fi
 
 echo "Downloading ${SUMS_FILE}..."
-curl -sSfL "${BASE_URL}/${SUMS_FILE}" -o "${CACHE_DIR}/${SUMS_FILE}"
+sh recovery/fetch.sh "${BASE_URL}/${SUMS_FILE}" "${CACHE_DIR}/${SUMS_FILE}"
 
 echo "Verifying SHA512SUMS..."
 (cd "$CACHE_DIR" && grep "${IMAGE_NAME}" "${SUMS_FILE}" | sha512sum --check)
