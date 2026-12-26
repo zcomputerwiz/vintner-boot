@@ -31,9 +31,24 @@ Needs what the other base-image rows need (root through `sudo`, KVM, loop device
 
 Tier A's S1 to S9 are not repeated: tier B signs and checks every image with the same code, and `ci/mok-chain` M2, M3, M6, R1 and R2 show that shim refuses what the MOK list does not vouch for.
 
+## A real vendor driver: `run.sh nvidia`
+
+`recovery/build.sh && ci/secure-boot-b/run.sh nvidia` runs T1 to T3 and then, in place of T4 to T6, the rows of [`nvidia.sh`](nvidia.sh): Debian's `nvidia-driver` and a kernel update with it installed. Results are in `ci/out/secure-boot-b-nvidia/results-b.tsv`. It takes about 13 minutes and is **not in the GitHub workflow**: it downloads NVIDIA's non-free driver from Debian's archive, and it needs two generic kernels with headers there, which the archive has only between a point release and the next security update. Run it by hand before a release and when Debian's driver, dkms or the DKMS hooks change.
+
+| Row | What happens | Passes when |
+| --- | --- | --- |
+| N1 | The guest gets the second-newest generic kernel that still has headers | the newest image is that kernel's |
+| N2 | On that kernel: its headers and `nvidia-driver` | every `nvidia*.ko` names the machine key as signer; one new image, not stale; no package is left half configured |
+| N3 | Next power-on: load the driver, then the controls | that image started and is healthy; `nvidia` ran (`No NVIDIA GPU found`: QEMU has no card); the kernel refused no module; the same module without its signature is refused |
+| N3b | Same boot: `apt-get install linux-image-amd64 linux-headers-amd64` | the driver is built and signed for the new kernel, and the newest image is that kernel's and not stale |
+| N4 | Next power-on | as N3, on the new kernel |
+| N4b | Same boot: `dkms uninstall`, while a cloud flavour that sorts above the running kernel is installed (apt updates it along) | a new image is published for the running kernel and nothing is out of date |
+
 ## Last run
 
 2026-11-14, on a local Debian 13 host: T1 to T6 (and T4b) PASS, with dkms 3.2.2-1~deb13u1 and `linux-headers-6.12.111+deb13-cloud-amd64` from the Debian archive in the guest, and with the `shim-signed` 1.51~1+deb13u1+16.1-2~deb13u1 and `shim-helpers-amd64-signed` 1+16.1+2~deb13u1 that `vintner-platform` ships, OVMF 2025.02-8+deb13u1 and QEMU 10.0.13.
+
+2026-12-26, same host: T1 to T6 PASS again, and `run.sh nvidia` T1 to T3 and N1 to N4b PASS with `nvidia-driver` 550.163.01-2, kernels 6.12.117 and 6.12.122 (generic) and dkms 3.2.2-1~deb13u1. With the DKMS hook as it was before that day N4b would fail: it published only for the kernel that sorts last (`TestDKMSHookPublishesOnlyWhatDoesNotChangeTheDefaultKernel` shows it without QEMU).
 
 ## Limits
 

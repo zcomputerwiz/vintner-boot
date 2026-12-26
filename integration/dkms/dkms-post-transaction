@@ -19,12 +19,17 @@ esac
 
 # A new generation sorts newest and so boots first. DKMS visits every kernel that
 # has headers, and an admin can run dkms for an old one: only the newest installed
-# kernel is published automatically, so that a module change never makes an older
-# kernel the default. The health report names an image left out of date, and
-# vintner publish --kernel <version> publishes it when that is what is wanted.
+# kernel and the kernel that boots by default already are published automatically, so
+# that a module change never makes an older kernel the default. These two differ when
+# two flavours of a version are installed (6.12.122+deb13-amd64 sorts below
+# 6.12.122+deb13-cloud-amd64 and -rt-amd64). The health report names an image left
+# out of date, and vintner publish --kernel <version> publishes it when that is what
+# is wanted.
 newest=$(for f in /boot/vmlinuz-*; do [ -e "$f" ] && echo "${f#/boot/vmlinuz-}"; done | sort -V | tail -n 1)
-if [ -n "$newest" ] && [ "$kernel" != "$newest" ]; then
-	echo "vintner: not publishing for kernel $kernel: it is not the newest installed kernel ($newest)" >&2
+# The kernel of the newest generation: vintner status lists the newest first.
+default_kernel() { /usr/sbin/vintner status --json 2>/dev/null | sed -n 's/^ *"abi": "\([^"]*\)".*/\1/p' | head -n 1; }
+if [ -n "$newest" ] && [ "$kernel" != "$newest" ] && [ "$kernel" != "$(default_kernel)" ]; then
+	echo "vintner: not publishing for kernel $kernel: it is neither the newest installed kernel ($newest) nor the one that boots by default" >&2
 	exit 0
 fi
 
