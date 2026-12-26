@@ -11,6 +11,15 @@
 | 5 | An update that hangs before it takes its request away, first start: the try is given back |
 | 6 | The same update at the next three starts: two tries, one, none |
 | 7 | The start after that is recovery A |
+| 8a | A fresh machine: one image, `GOOD`, and no restart needed |
+| 8 | An update start installs a newer `vintner-core` with `dpkg -i`. There is exactly one new image, `TRYING`; the running one keeps its three tries; `vintner status --json` asks for a restart with the reason `image` |
+| 9 | The next start runs the new image, which becomes `GOOD`, and no restart is needed any more |
+| 10 | The next update: a reset while the new image is put in place |
+| 11 | The start after it is good, and `dpkg --configure -a` finishes the installation |
+| 12 | Another update: a reset between unpacking and configuring the package |
+| 13 | The start after it is good with the unpacked `vintner`, `dpkg --configure -a` finishes, and the new image waits for a restart |
+| 14 | It starts and is good, and the health report is empty |
+| 15 | The boot loaders, their settings and both recovery images are byte for byte as before row 8 |
 
 Without the service row 2 fails with two tries left. If every update start got its try back, rows 6 and 7 would fail: the machine would start the hanging update for ever.
 

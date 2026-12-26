@@ -22,6 +22,8 @@ If the service itself fails, the update goes on, and the start costs a try.
 - Remove `/system-update` **first**, before it changes anything. A power cut during the update then leads to an ordinary start and not to the same update again.
 - Restart when it is done, also after an error.
 
+After a power cut the packages can be half installed. The next start works all the same: the images that were there are not touched until the new one is complete. In that start the product runs `dpkg --configure -a`, which also publishes the image that was cut off, and it finds the restart for it in `vintner status --json` (`restart`, [`status.md`](status.md)).
+
 A product that needs two update starts in a row can have them: the second one costs a try, and the good start after it gives all of them back.
 
 ## Packages changed from the recovery image
