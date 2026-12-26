@@ -17,22 +17,11 @@ case "${DPKG_MAINTSCRIPT_PACKAGE:-}:${DPKG_MAINTSCRIPT_NAME:-}" in
 linux-image-*:prerm | linux-image-*:postrm) exit 0 ;;
 esac
 
-# A new generation sorts newest and so boots first. DKMS visits every kernel that
-# has headers, and an admin can run dkms for an old one: only the newest installed
-# kernel and the kernel that boots by default already are published automatically, so
-# that a module change never makes an older kernel the default. These two differ when
-# two flavours of a version are installed (6.12.122+deb13-amd64 sorts below
-# 6.12.122+deb13-cloud-amd64 and -rt-amd64). The health report names an image left
-# out of date, and vintner publish --kernel <version> publishes it when that is what
-# is wanted.
-newest=$(for f in /boot/vmlinuz-*; do [ -e "$f" ] && echo "${f#/boot/vmlinuz-}"; done | sort -V | tail -n 1)
-# The kernel of the newest generation: vintner status lists the newest first.
-default_kernel() { /usr/sbin/vintner status --json 2>/dev/null | sed -n 's/^ *"abi": "\([^"]*\)".*/\1/p' | head -n 1; }
-if [ -n "$newest" ] && [ "$kernel" != "$newest" ] && [ "$kernel" != "$(default_kernel)" ]; then
-	echo "vintner: not publishing for kernel $kernel: it is neither the newest installed kernel ($newest) nor the one that boots by default" >&2
-	exit 0
-fi
-
-/usr/sbin/vintner publish --kernel "$kernel" ||
+# --hook: a new generation boots first, DKMS visits every kernel that has headers, and
+# an admin can run dkms for an old one. vintner publishes only for the newest installed
+# kernel of the flavour that boots and for the kernel that boots by default already, so
+# that a module change never changes which kernel that is. The health report names an
+# image left out of date.
+/usr/sbin/vintner publish --hook modules --kernel "$kernel" ||
 	echo "vintner: publishing for kernel $kernel failed; run: vintner publish --kernel $kernel" >&2
 exit 0

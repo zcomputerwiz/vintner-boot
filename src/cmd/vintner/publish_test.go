@@ -44,3 +44,20 @@ func TestCmdPublishNoKernel(t *testing.T) {
 		t.Fatalf("expected error message about --kernel, got: %s", buf.String())
 	}
 }
+
+func TestMaintParams(t *testing.T) {
+	for params, want := range map[string][2]bool{
+		"":                          {false, false},
+		"configure":                 {true, false},
+		"configure ":                {true, false},
+		"'configure' ''":            {true, false},
+		"configure 6.12.117-1":      {true, true},
+		"'configure' '6.12.117-1'":  {true, true},
+		"remove":                    {false, false},
+		"abort-upgrade 6.12.117-1 ": {false, false},
+	} {
+		if c, r := maintParams(params); c != want[0] || r != want[1] {
+			t.Errorf("maintParams(%q) = %v, %v; want %v", params, c, r, want)
+		}
+	}
+}

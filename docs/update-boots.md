@@ -33,6 +33,6 @@ A product's recovery can change packages of the installed system in a chroot, fo
 The images on boot storage stay as they were. They hold the kernel and the initramfs from before the change, so:
 
 - Remove no kernel, no headers and no DKMS package this way. The image that starts next would not find its modules.
-- After the next good start the product runs `vintner publish --kernel <version>` once for the newest installed kernel. It publishes a new image when the initramfs differs and does nothing when it does not.
+- After the next good start the product runs `vintner publish --hook initramfs --kernel <version>` once for each installed kernel. It publishes a new image for the newest one of the flavour that boots when its initramfs differs, and does nothing otherwise. Without `--hook` it would make the kernel it is given the one that boots by default.
 
 Tested by `src/cmd/vintner` (`TestUpdateBoot…`) and by [`ci/update-boot`](../ci/update-boot/README.md), on UEFI and BIOS.

@@ -24,7 +24,7 @@ A release can be taken back: apt then installs the version before it, which has 
 | Path | What |
 |---|---|
 | `/usr/sbin/vintner` | the static binary (`CGO_ENABLED=0`, ADR-0002) |
-| `/etc/kernel/postinst.d/zz-vintner` | kernel hook: `vintner publish --kernel` |
+| `/etc/kernel/postinst.d/zz-vintner` | kernel hook: `vintner publish --hook kernel`; an update does not change which kernel flavour boots ([the rule](../integration/kernel-hooks/README.md#which-kernel-a-hook-publishes)) |
 | `/etc/initramfs/post-update.d/zz-vintner` | initramfs hook: publish after an initramfs update |
 | `/etc/kernel/header_postinst.d/zz-vintner` | headers hook: publish after DKMS built modules for an installed kernel with `dkms autoinstall` (WO-0010 5.3) |
 | `/etc/dkms/framework.conf.d/vintner-publish.conf`, `/usr/lib/vintner/dkms-post-transaction` | DKMS `post_transaction`: publish after `dkms install`, `remove`, `unbuild` and `uninstall` (WO-0010 5.3) |

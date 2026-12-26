@@ -4,12 +4,8 @@
 # kernel $1. It is a conffile, so it stays after vintner-core is removed (not
 # purged); it then does nothing instead of failing every update-initramfs.
 [ -x /usr/sbin/vintner ] || exit 0
-# Only the newest installed kernel is published. "update-initramfs -u -k all" builds
-# them newest first, and each publish puts its generation first in the boot order,
-# so publishing every one would leave the oldest kernel as the one that boots.
-newest=$(for f in /boot/vmlinuz-*; do [ -e "$f" ] && echo "${f#/boot/vmlinuz-}"; done | sort -V | tail -n 1)
-if [ -n "$newest" ] && [ "$1" != "$newest" ]; then
-	echo "vintner: not publishing for kernel $1: it is not the newest installed kernel ($newest)" >&2
-	exit 0
-fi
-exec vintner publish --kernel "$1"
+# --hook: only the newest installed kernel of the flavour that boots is published.
+# "update-initramfs -u -k all" builds them newest first, and each publish puts its
+# generation first in the boot order, so publishing every one would leave the oldest
+# kernel as the one that boots.
+exec vintner publish --hook initramfs --kernel "$1"
