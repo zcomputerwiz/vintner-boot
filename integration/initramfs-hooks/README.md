@@ -1,6 +1,6 @@
 # Initramfs Hooks
 
-Hooks installed into `/etc/initramfs/post-update.d/zz-vintner` so that initramfs-only regeneration publishes a new image (`vintner publish --kernel "$1"`, architecture §6), plus any initramfs-tools hooks the normal boot path needs (§4).
+Hooks installed into `/etc/initramfs/post-update.d/zz-vintner` so that initramfs-only regeneration publishes a new image (`vintner publish --hook initramfs --kernel "$1"`, architecture §6; [which kernels are published](../kernel-hooks/README.md#which-kernel-a-hook-publishes)), plus any initramfs-tools hooks the normal boot path needs (§4).
 
 ## Why No `postrm.d` Hook
 

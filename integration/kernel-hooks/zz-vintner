@@ -4,4 +4,5 @@
 # vintner-core is removed (not purged); it then does nothing instead of failing every
 # kernel package.
 [ -x /usr/sbin/vintner ] || exit 0
-exec vintner publish --kernel "$1"
+# --hook: vintner publishes only what does not change which kernel flavour boots.
+exec vintner publish --hook kernel --kernel "$1"

@@ -446,6 +446,92 @@ python3 ci/publish/inspector.py inspect-case \
 	--boot2-log "$OUT/R1-boot2.log" \
 	--results-file "$RESULTS"
 
+# === Case F1: two kernel flavours, updated together ===
+# The machine starts the cloud kernel. Installing the generic one is a wish to start it,
+# and apt then updates the cloud kernel in the same run (Findings 3). From there on
+# only somebody's own publish changes the flavour that boots.
+echo "=================================================================="
+echo "=== Running Case F1 (two kernel flavours) ==="
+echo "=================================================================="
+# The disks of the cases before it are not read any more, and they fill a small machine.
+rm -f "$OUT"/{C0,K1,K1-b1,K2,K2-b1,K3,U1,G1,R1,R1-b1}.raw
+F1_DISK="$OUT/F1.raw"
+F1_VARS=""
+cp --sparse=always "$PREPARED_RAW" "$F1_DISK"
+[ "$FIRMWARE" = "uefi" ] && { F1_VARS="$OUT/F1-vars.fd"; cp "$PREPARED_VARS" "$F1_VARS"; }
+
+F1_LIB=$(cat <<'EOF'
+say() { echo "F1-$1: $2" > /dev/ttyS0; }
+default() { say "$1" "$(vintner status --json 2>/dev/null | sed -n 's/^ *"abi": "\([^"]*\)".*/\1/p' | head -n 1)"; }
+newest() { printf '%s\n' /boot/vmlinuz-* | sed 's|^/boot/vmlinuz-||' | grep "$@" | sort -V | tail -n 1; }
+CLOUD=$(newest -e -cloud-)
+GENERIC=$(newest -v -e -cloud-)
+EOF
+)
+F1_CMD1=$(cat <<'EOF'
+OLD=$(uname -r)
+apt-mark unhold linux-image-cloud-amd64 "linux-image-$OLD"
+DEBIAN_FRONTEND=noninteractive apt-get -y install linux-image-amd64 linux-image-cloud-amd64
+RC=$?
+CLOUD=$(newest -e -cloud-)
+GENERIC=$(newest -v -e -cloud-)
+say KERNELS "old=$OLD cloud=$CLOUD generic=$GENERIC"
+default AFTER-APT
+# Without -k this builds the initramfs of the kernel that sorts last, the cloud one.
+echo "# f1" >> /etc/initramfs-tools/conf.d/vintner-test
+update-initramfs -u | tee /tmp/ui.log
+say INITRAMFS "$(sed -n 's|^update-initramfs: Generating /boot/initrd.img-||p' /tmp/ui.log)"
+default AFTER-INITRAMFS
+cat /tmp/op.log > /dev/ttyS0
+exit $RC
+EOF
+)
+F1_CMD2=$(cat <<'EOF'
+say RUNNING "$(uname -r)"
+vintner publish --kernel "$CLOUD"
+RC=$?
+default AFTER-OWN-PUBLISH
+echo "# f1 again" >> /etc/initramfs-tools/conf.d/vintner-test
+update-initramfs -u -k "$GENERIC"
+default AFTER-OTHER-INITRAMFS
+cat /tmp/op.log > /dev/ttyS0
+exit $RC
+EOF
+)
+f1_boot() { # NUMBER TIMEOUT COMMANDS
+	local seed
+	seed=$(make_seed "F1-b$1" "$F1_LIB
+$3")
+	echo "Booting F1 Boot $1..."
+	run_qemu "$F1_DISK" "$seed" "$OUT/F1-boot$1.log" "$2" "$F1_VARS"
+	record_boot "F1" "$1" "$OUT/F1-boot$1.log" op
+}
+f1_boot 1 900 "$F1_CMD1"
+f1_boot 2 300 "$F1_CMD2"
+# shellcheck disable=SC2016 # expanded in the guest
+f1_boot 3 180 'say RUNNING "$(uname -r)"'
+
+f1() { tr -d '\r' < "$OUT/F1-boot$1.log" | sed -n "s/^.*F1-$2: //p" | head -n 1; }
+F1_KERNELS=$(f1 1 KERNELS)
+F1_CLOUD=${F1_KERNELS#* cloud=}
+F1_CLOUD=${F1_CLOUD%% *}
+F1_GENERIC=${F1_KERNELS#* generic=}
+F1_OK=PASS
+f1_is() { # BOOT FIELD ABI
+	[ -n "$3" ] && [ "$(f1 "$1" "$2")" = "$3" ] || F1_OK=FAIL
+}
+# Two flavours, the cloud one updated too, or the case shows nothing.
+[[ "$F1_CLOUD" == *-cloud-* ]] && [[ "$F1_GENERIC" != *-cloud-* ]] && [[ "$F1_KERNELS" != "old=$F1_CLOUD "* ]] || F1_OK=FAIL
+f1_is 1 AFTER-APT "$F1_GENERIC"
+f1_is 1 INITRAMFS "$F1_CLOUD"
+f1_is 1 AFTER-INITRAMFS "$F1_GENERIC"
+f1_is 2 RUNNING "$F1_GENERIC"
+f1_is 2 AFTER-OWN-PUBLISH "$F1_CLOUD"
+f1_is 2 AFTER-OTHER-INITRAMFS "$F1_CLOUD"
+f1_is 3 RUNNING "$F1_CLOUD"
+printf 'E10\tF1\t%s\t%s; default after apt %s, after the initramfs of %s: %s; boot 2 ran %s; default after publish --kernel: %s, after the initramfs of the generic kernel: %s; boot 3 ran %s\n' \
+	"$F1_OK" "$F1_KERNELS" "$(f1 1 AFTER-APT)" "$(f1 1 INITRAMFS)" "$(f1 1 AFTER-INITRAMFS)" "$(f1 2 RUNNING)" "$(f1 2 AFTER-OWN-PUBLISH)" "$(f1 2 AFTER-OTHER-INITRAMFS)" "$(f1 3 RUNNING)" | tee -a "$RESULTS"
+
 # === Check E9: Summary across all boots ===
 python3 ci/publish/inspector.py record-e9 \
 	--firmware "$FIRMWARE" \
@@ -463,7 +549,7 @@ cat "$VERSIONS"
 FAILURES=$(awk -F'\t' '$3=="FAIL"{print $1 "-" $2}' "$RESULTS")
 # Every expected row must be present with PASS: a check that never ran is a FAIL.
 NOT_PASSED=""
-for row in E1:C0 E2:K1 E3:K1 E4:K1 E2:K2 E3:K2 E4:K2 E5:K3 E6:U1 E7:G1r1 E7:G1r2 E7:G1r3 E7:G1r4 E8:R1 E9:all; do
+for row in E1:C0 E2:K1 E3:K1 E4:K1 E2:K2 E3:K2 E4:K2 E5:K3 E6:U1 E7:G1r1 E7:G1r2 E7:G1r3 E7:G1r4 E8:R1 E9:all E10:F1; do
 	awk -F'\t' -v r="$row" '($1 ":" $2) == r && $3 == "PASS" {f = 1} END {exit !f}' "$RESULTS" || NOT_PASSED="$NOT_PASSED $row"
 done
 if [ -n "$FAILURES" ] || [ -n "$NOT_PASSED" ]; then

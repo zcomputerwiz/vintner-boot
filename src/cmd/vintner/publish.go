@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/zcomputerwiz/vintner-boot/src/internal/publish"
 )
@@ -14,6 +15,7 @@ import (
 func cmdPublish(args []string) {
 	fs := flag.NewFlagSet("vintner publish", flag.ExitOnError)
 	kernelABI := fs.String("kernel", "", "kernel ABI to publish (required)")
+	hook := fs.String("hook", "", "run by a hook: \"kernel\", \"initramfs\" or \"modules\"; publishes only when that does not change which kernel flavour boots")
 	bootStorage := fs.String("boot-storage", "", "boot storage directory (default: mount on demand)")
 	stateDir := fs.String("state-dir", "", "manifest directory (default <boot-storage>/vintner/state)")
 	rootDir := fs.String("root-dir", "/", "root filesystem directory")
@@ -35,8 +37,24 @@ func cmdPublish(args []string) {
 		return
 	}
 
+	switch *hook {
+	case "", publish.HookKernel, publish.HookInitramfs, publish.HookModules:
+	default:
+		fmt.Fprintf(os.Stderr, "vintner publish: unknown --hook %q\n", *hook)
+		usagePublish()
+		osExit(2)
+		return
+	}
+
+	configuring, replaces := maintParams(os.Getenv("DEB_MAINT_PARAMS"))
+	if *hook == publish.HookInitramfs && configuring {
+		*hook = publish.HookKernel // the initramfs of a kernel package that is being installed
+	}
+
 	opts := publish.Options{
 		KernelABI:         *kernelABI,
+		Hook:              *hook,
+		Upgrade:           replaces,
 		BootStorageDir:    *bootStorage,
 		StateDir:          *stateDir,
 		RootDir:           *rootDir,
@@ -58,6 +76,15 @@ func cmdPublish(args []string) {
 	}
 }
 
+// maintParams reads the arguments of a kernel package's postinst, which Debian hands to
+// the kernel hooks and what they run: "configure" and the version that was configured
+// before, if any.
+func maintParams(s string) (configuring, replaces bool) {
+	f := strings.Fields(strings.NewReplacer("'", "", `"`, "").Replace(s))
+	configuring = len(f) > 0 && f[0] == "configure"
+	return configuring, configuring && len(f) > 1
+}
+
 func usagePublish() {
-	fmt.Fprintln(os.Stderr, "usage: vintner publish --kernel <abi> [--boot-storage DIR] [--state-dir DIR] [--root-dir DIR]")
+	fmt.Fprintln(os.Stderr, "usage: vintner publish --kernel <abi> [--hook kernel|initramfs|modules] [--boot-storage DIR] [--state-dir DIR] [--root-dir DIR]")
 }

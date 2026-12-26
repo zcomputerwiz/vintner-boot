@@ -273,6 +273,8 @@ chmod 755 /etc/kernel/postinst.d/zz-vintner /etc/initramfs/post-update.d/zz-vint
 GENERIC_KVER=$(ls -d /lib/modules/*-amd64 | grep -v cloud | sort -V | tail -n 1 | xargs -n1 basename)
 echo "Generic kernel is $GENERIC_KVER"
 update-initramfs -u -k "$GENERIC_KVER"
+# The machine starts the cloud kernel, and an initramfs does not change that: ask for it.
+vintner publish --kernel "$GENERIC_KVER"
 '
 PREP_SEED=$(make_seed "prep" "$PREP_CMD")
 run_qemu "$TEST_DISK" "$PREP_SEED" "$OUT/prep.log" 600 "$TEST_VARS"

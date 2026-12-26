@@ -184,7 +184,14 @@ func (RealClock) Now() time.Time {
 }
 
 type Options struct {
-	KernelABI      string
+	KernelABI string
+	// Hook names the hook that runs this publish (HookKernel, HookInitramfs,
+	// HookModules): it is made only when it does not change which kernel flavour
+	// boots, see hookSkips. "" is somebody's own publish, which makes KernelABI the
+	// kernel that boots by default.
+	Hook string
+	// Upgrade is for HookKernel: the package replaces an earlier version of itself.
+	Upgrade        bool
 	BootStorageDir string
 	StateDir       string
 	RootDir        string
@@ -696,6 +703,13 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 		}
 	}
 
+	if opts.Hook != "" {
+		if why := hookSkips(opts.Hook, abi, opts.Upgrade, m, rootDir); why != "" {
+			fmt.Fprintf(stderr, "vintner: not publishing for kernel %s: %s. To start it: vintner publish --kernel %s\n", abi, why, abi)
+			return &Result{Unchanged: true}, nil
+		}
+	}
+
 	// 5. Inputs.
 	// Command line from newest GOOD image, or newest image if none is GOOD
 	var baseCmdline string
@@ -820,7 +834,14 @@ func Publish(ctx context.Context, opts Options) (*Result, error) {
 	// A layout nobody chose is no reason to publish: a machine whose images are in
 	// the other layout moves to the default with its next real change.
 	sameLayout := func(img *manifest.Image) bool { return !isUEFI || !layoutChosen || img.Layout == wantLayout }
-	if newestSameABI != nil && (newestSameABI.State == "TRYING" || newestSameABI.State == "GOOD") &&
+	// Somebody's own publish of a kernel that another one hides in the boot order is a
+	// wish to start it, and only a new generation boots first.
+	hidden := false
+	if def := defaultImage(m); opts.Hook == "" && def != nil && newestSameABI != nil && def.Generation > newestSameABI.Generation {
+		hidden = true
+		fmt.Fprintf(stdout, "vintner publish: kernel %s boots by default now: publishing a new generation for %s\n", def.Kernel.ABI, abi)
+	}
+	if newestSameABI != nil && !hidden && (newestSameABI.State == "TRYING" || newestSameABI.State == "GOOD") &&
 		v.FilesVerify(*newestSameABI, isUEFI, isBIOS) {
 		currentKernelSHA, err := fileSHA256(vmlinuzPath)
 		var expectedKernelSHA string
