@@ -667,7 +667,8 @@ def main():
                 evid_parts.append(f"publish stdout={pub}")
 
             # Listings: the sha256sum lines between each pair of markers
-            listings = [[l for l in block(b1_text, f"LISTING-{w}") or [] if re.fullmatch(r"[0-9a-f]{64}  /tmp/bs/.+", l)]
+            # (the login prompt can stand in front of the first one).
+            listings = [re.findall(r"[0-9a-f]{64}  /tmp/bs/.+", "\n".join(block(b1_text, f"LISTING-{w}") or []))
                         for w in ("BEFORE", "AFTER")]
             before, after = listings
             if not before or before != after:
