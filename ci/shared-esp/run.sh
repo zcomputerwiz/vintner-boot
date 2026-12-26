@@ -507,26 +507,36 @@ update_finished() { ran_vintner update3 && says update3 "works and is in place" 
 half_written() { mdir -/ -b -i "$DISK@@$ESP_OFF" ::/EFI 2>/dev/null | grep -E '/\.[^/]*-[0-9]+$' | grep -v /next/ || true; }
 # The power goes while a file is being written to the ESP: the disk is slowed down, and the
 # machine killed as soon as the temporary file is there. It is stopped first, so that the
-# file cannot get its real name in between.
+# file cannot get its real name in between. On a busy host the file can come and go between
+# two looks; then the same start is done again from the same disk, which is slower each time.
 boot_until_half_written() { # name
-	local log=$OUT/$S-$1.log pid i
-	machine
-	QEMU[-1]+=,throttling.iops-write=${WRITE_IOPS:-40}
-	"${QEMU[@]}" -serial "file:$log" &
-	pid=$!
-	HALF=
-	for ((i = 0; i < 3000 && ${#HALF} == 0; i++)); do
-		kill -0 "$pid" 2>/dev/null || break
-		HALF=$(half_written)
-		if [ -n "$HALF" ]; then
-			kill -STOP "$pid"
+	local log=$OUT/$S-$1.log before=$OUT/$S-before-cut pid i iops
+	cp --sparse=always "$DISK" "$before.raw"
+	cp "$OUT/$S-vars.fd" "$before-vars.fd"
+	for iops in "${WRITE_IOPS:-40}" 20 10; do
+		cp --sparse=always "$before.raw" "$DISK"
+		cp "$before-vars.fd" "$OUT/$S-vars.fd"
+		machine
+		QEMU[-1]+=,throttling.iops-write=$iops
+		"${QEMU[@]}" -serial "file:$log" &
+		pid=$!
+		HALF=
+		for ((i = 0; i < 3000 && ${#HALF} == 0; i++)); do
+			kill -0 "$pid" 2>/dev/null || break
 			HALF=$(half_written)
-			[ -n "$HALF" ] || kill -CONT "$pid"
-		fi
-		sleep 0.05
+			if [ -n "$HALF" ]; then
+				kill -STOP "$pid"
+				HALF=$(half_written)
+				[ -n "$HALF" ] || kill -CONT "$pid"
+			fi
+			sleep 0.05
+		done
+		kill -9 "$pid" 2>/dev/null || true
+		wait "$pid" 2>/dev/null || true
+		[ -z "$HALF" ] || break
+		echo "no half-written file seen with $iops writes a second" >&2
 	done
-	kill -9 "$pid" 2>/dev/null || true
-	wait "$pid" 2>/dev/null || true
+	rm -f "$before.raw" "$before-vars.fd"
 }
 new_loader_stays() { ran_vintner update4 && own_entry update4 && [[ "$(get update4 LOADER)" == update-two--* ]] && says update4 "the next boot tries it once"; }
 trial_hangs() { # the firmware started the trial's entry, and no kernel followed
