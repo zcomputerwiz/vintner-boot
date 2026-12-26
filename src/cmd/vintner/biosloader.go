@@ -76,33 +76,17 @@ func runBIOSLoaderUpdate(a biosLoaderArgs, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	bsDev, err := bootstorage.Device(string(cmdline))
-	if err != nil {
-		return fail(err)
-	}
-	if a.dev == "" {
-		if a.dev, err = wholeDisk(bsDev); err != nil {
-			return fail(err)
-		}
-	}
-	bp, fatUUID, err := biosPartition(a.dev, filepath.Base(bsDev))
-	if err != nil {
-		return fail(err)
-	}
-	disk, err := openDirect(a.dev, a.sub != "status")
-	if err != nil {
-		return fail(err)
-	}
-	defer disk.f.Close()
-	o := biosloader.Options{BootStorageDir: dir, Disk: disk, Partition: bp, Cmdline: string(cmdline), StateFile: a.stateFile, Retry: a.retry}
+	var pay *payload.Payload
 	if a.sub != "confirm" {
-		if o.Payload, err = payload.Open(a.payloads); err != nil {
+		if pay, err = payload.Open(a.payloads); err != nil {
 			return fail(err)
 		}
-		o.Build = func(ctx context.Context, slot string) ([]byte, error) {
-			return install.BuildCore(ctx, install.ExecRunner{}, o.Payload, fatUUID, slot)
-		}
 	}
+	o, closeDisk, err := biosLoaderOptions(a, dir, string(cmdline), pay)
+	if err != nil {
+		return fail(err)
+	}
+	defer closeDisk()
 	var msg string
 	switch a.sub {
 	case "stage":
@@ -119,6 +103,36 @@ func runBIOSLoaderUpdate(a biosLoaderArgs, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	return say(msg)
+}
+
+// biosLoaderOptions finds the disk and its BIOS Boot Partition. pay can be nil for
+// confirm. The caller closes the disk.
+func biosLoaderOptions(a biosLoaderArgs, dir, cmdline string, pay *payload.Payload) (biosloader.Options, func(), error) {
+	none := biosloader.Options{}
+	bsDev, err := bootstorage.Device(cmdline)
+	if err != nil {
+		return none, nil, err
+	}
+	if a.dev == "" {
+		if a.dev, err = wholeDisk(bsDev); err != nil {
+			return none, nil, err
+		}
+	}
+	bp, fatUUID, err := biosPartition(a.dev, filepath.Base(bsDev))
+	if err != nil {
+		return none, nil, err
+	}
+	disk, err := openDirect(a.dev, a.sub != "status")
+	if err != nil {
+		return none, nil, err
+	}
+	o := biosloader.Options{BootStorageDir: dir, Disk: disk, Partition: bp, Cmdline: cmdline, StateFile: a.stateFile, Retry: a.retry, Payload: pay}
+	if pay != nil {
+		o.Build = func(ctx context.Context, slot string) ([]byte, error) {
+			return install.BuildCore(ctx, install.ExecRunner{}, pay, fatUUID, slot)
+		}
+	}
+	return o, func() { disk.f.Close() }, nil
 }
 
 // wholeDisk returns the disk that a partition's device node is on.

@@ -47,7 +47,7 @@ If both images are damaged there are no settings to take over, and the command f
 | `vintner recovery-update status` | Says whether the images are up to date and what is due; changes nothing |
 | `vintner recovery-update stage` | Writes the slot that is due now. `--at-shutdown` does nothing unless the system is stopping |
 
-A product needs to call neither. The versions of both images are in `vintner status --json` (`recovery`, [`status.md`](status.md)). The version that started is in `/vintner/state/recovery-a-started` and `recovery-b-started` on boot storage; recovery images built before this feature do not write it.
+A product needs to call neither. `vintner status --json` has the versions of both images (`recovery`) and says how far the update is (`updates.recovery`, [`status.md`](status.md)). The version that started is in `/vintner/state/recovery-a-started` and `recovery-b-started` on boot storage; recovery images built before this feature do not write it.
 
 Upgrading `vintner-core` leaves the service running, and starts it when it is new, so the next shutdown already does the work. Versions before this one stopped it at every upgrade, and the update came one restart later.
 

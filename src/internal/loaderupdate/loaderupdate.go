@@ -30,6 +30,7 @@ import (
 	"github.com/zcomputerwiz/vintner-boot/src/internal/secureboot"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/state"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/testpoint"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/updatestate"
 )
 
 // Steps is how many steps Stage has when it prepares an update: signing, writing.
@@ -409,6 +410,74 @@ func (o *Options) checkNext(st *State) error {
 		}
 	}
 	return nil
+}
+
+// Check says how far the update is, for products; it changes nothing. It takes the
+// payload's files from its MANIFEST (payload.List).
+func Check(o Options) (updatestate.Status, error) {
+	o.fill()
+	none := updatestate.Status{}
+	st, err := LoadState(o.StateFile)
+	if err != nil {
+		return none, err
+	}
+	id := o.updateID()
+	given := updatestate.Status{State: updatestate.Failed, Detail: "the new boot loader did not start this machine: the old one stays"}
+	if st != nil {
+		via, err := o.trialIs(efivar.BootCurrent)
+		if err != nil {
+			return none, err
+		}
+		waits, err := o.trialIs(efivar.BootNext)
+		if err != nil {
+			return none, err
+		}
+		switch {
+		case st.Phase == Promoting || st.Phase == Done || (via && st.Phase != Failed):
+			return updatestate.Status{State: updatestate.Trial, Detail: "the new boot loader started this machine; a healthy boot puts it in place"}, nil
+		case st.Phase == Armed && waits && st.Update == id:
+			return updatestate.Status{State: updatestate.Trial, Detail: "the next boot tries the new boot loader once", Restart: true}, nil
+		case st.Phase == Armed && !waits && st.Update == id: // Confirm has yet to write it down
+			return given, nil
+		}
+	}
+	if ok, err := UpToDate(o); err != nil {
+		return none, err
+	} else if ok {
+		return updatestate.Status{State: updatestate.Current}, nil
+	}
+	if st != nil && st.Phase == Failed && st.Update == id {
+		return given, nil
+	}
+	// What makes Stage say "not now" at every shutdown.
+	if manifest.SignedTier(o.Tier) {
+		if key, err := o.MachineKey(); key != state.KeyEnrolled {
+			return updatestate.Status{State: updatestate.Blocked, Detail: fmt.Sprintf("the machine key is %s%s", key, because(err))}, nil
+		}
+	}
+	entries, err := efivar.BootEntries(o.EFIVarDir)
+	if err != nil {
+		return none, err
+	}
+	if _, found := efivar.FindEntry(entries, efivar.VintnerDescription, efivar.VintnerEntryPath(o.Tier)); !found {
+		return updatestate.Status{State: updatestate.Blocked, Detail: "the firmware has no boot entry for vintner to fall back to"}, nil
+	}
+	var need, largest uint64
+	for _, f := range files(o.Tier) {
+		fi, err := os.Stat(o.Payload.Path(f.payload))
+		if err != nil {
+			return none, err
+		}
+		need += uint64(fi.Size())
+		largest = max(largest, uint64(fi.Size()))
+	}
+	need += largest + 1<<20
+	if free, err := o.Free(o.ESPDir); err != nil {
+		return none, err
+	} else if free < need {
+		return updatestate.Status{State: updatestate.Blocked, Detail: fmt.Sprintf("the ESP has %d KiB free and the update needs %d KiB", free>>10, need>>10)}, nil
+	}
+	return updatestate.Status{State: updatestate.Waiting, Detail: "the boot loader is older than the installed package: the next restart tries the new one", Restart: true}, nil
 }
 
 // Confirm runs after a healthy boot. It finishes an update that this boot came

@@ -10,12 +10,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/zcomputerwiz/vintner-boot/src/internal/efivar"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/manifest"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/payload"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/publish"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/state"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/status"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/updatestate"
 )
 
 // Exit codes of vintner status (docs/status.md).
@@ -50,6 +53,9 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	rootDir := fs.String("root", "/", "the root of the running system, whose /lib/modules the images' module trees are compared with")
 	cmdlineFile := fs.String("cmdline", "/proc/cmdline", "the running kernel's command line")
 	sigEnforce := fs.String("sig-enforce", status.DefaultSigEnforce, "the kernel's module signature enforcement parameter")
+	payloads := fs.String("payload-dir", payload.DefaultDir, "the payloads of vintner-platform")
+	esp := fs.String("esp", "", "ESP directory (default: mount the manifest's esp.partuuid read-only)")
+	loaderState := fs.String("loader-state-file", "", "where a boot loader update is remembered between boots (default: that of vintner loader-update)")
 	asJSON := fs.Bool("json", false, "print the status as one JSON object")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: vintner status [--json]")
@@ -107,6 +113,8 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		SecureBootDir:  *secureBootDir,
 		SigEnforcePath: *sigEnforce,
 		Reports:        reports,
+		Updates: updatesStatus(updatesArgs{payloads: *payloads, bootStorage: dir, esp: *esp, efivars: *efivarsDir,
+			secureBoot: *secureBootDir, loaderState: *loaderState, cmdline: string(cmdline), uefi: uefi}, m, v),
 	})
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
@@ -160,6 +168,22 @@ func printStatus(w io.Writer, r *status.Report) {
 		fmt.Fprintf(w, " (%s)", r.Modules.Reason)
 	}
 	fmt.Fprintln(w)
+	for _, u := range []struct {
+		name string
+		s    updatestate.Status
+	}{{"recovery image", r.Updates.Recovery}, {"boot loader", r.Updates.Loader}} {
+		if u.s.State == updatestate.None {
+			continue
+		}
+		fmt.Fprintf(w, "update of the %s: %s", u.name, u.s.State)
+		if u.s.Detail != "" {
+			fmt.Fprintf(w, " (%s)", u.s.Detail)
+		}
+		fmt.Fprintln(w)
+	}
+	if r.Restart.Needed {
+		fmt.Fprintf(w, "restart needed: %s\n", strings.Join(r.Restart.Reasons, ", "))
+	}
 	if r.Healthy {
 		fmt.Fprintln(w, "health: ok")
 		return

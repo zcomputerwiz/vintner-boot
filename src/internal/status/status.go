@@ -19,6 +19,7 @@ import (
 	"github.com/zcomputerwiz/vintner-boot/src/internal/nextboot"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/secureboot"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/state"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/updatestate"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/variants"
 )
 
@@ -60,9 +61,31 @@ type Report struct {
 
 	Booted Booted `json:"booted"`
 
+	Updates Updates `json:"updates"`
+	Restart Restart `json:"restart"`
+
 	Health  []string `json:"health"`
 	Healthy bool     `json:"healthy"`
 }
+
+// Updates says how far the installed package's recovery image and boot loader are.
+type Updates struct {
+	Recovery updatestate.Status `json:"recovery"`
+	Loader   updatestate.Status `json:"loader"`
+}
+
+// Restart says whether something waits for a restart, and what.
+type Restart struct {
+	Needed  bool     `json:"needed"`
+	Reasons []string `json:"reasons"` // Restart* words
+}
+
+// Why a restart is needed. Words are only ever added.
+const (
+	RestartImage    = "image"    // a newer image than the running one is what boots next, and has not booted good
+	RestartRecovery = "recovery" // updates.recovery waits
+	RestartLoader   = "loader"   // updates.loader waits, or its trial does
+)
 
 // Modules says whether out-of-tree kernel modules (DKMS) can load.
 type Modules struct {
@@ -155,6 +178,8 @@ type Inputs struct {
 	// DKMSDropIn is the DKMS configuration vintner install wrote for the signed
 	// tiers; empty means secureboot.DKMSDropIn.
 	DKMSDropIn string
+	// Updates is what updatestate says; an empty word becomes updatestate.None.
+	Updates Updates
 	// Reports are findings of reconciliation, added to the health report.
 	Reports []string
 }
@@ -238,10 +263,44 @@ func Build(in Inputs) *Report {
 		fellBack(r)
 	}
 
+	r.Updates = in.Updates
+	for _, u := range []*updatestate.Status{&r.Updates.Recovery, &r.Updates.Loader} {
+		if u.State == "" {
+			u.State = updatestate.None
+		}
+	}
+	r.Restart = restart(in, r)
+
 	r.Health = append([]string{}, in.Reports...)
 	r.Health = append(r.Health, state.CheckHealth(m, in.View, in.EfivarsDir, in.SecureBootDir, in.IsUEFI)...)
 	r.Healthy = len(r.Health) == 0
 	return r
+}
+
+// restart says what waits for one.
+func restart(in Inputs, r *Report) Restart {
+	out := Restart{Reasons: []string{}}
+	if (r.Booted.Kind == KindGeneration || r.Booted.Kind == KindVariant) && r.Booted.Generation != nil && in.View != nil {
+		inv := &nextboot.Inventory{ConfFiles: in.View.LoaderEntries, Env: in.View.GrubEnv}
+		for name := range in.View.UEFIFiles {
+			inv.UEFIFiles = append(inv.UEFIFiles, name)
+		}
+		if next, err := nextboot.BootsNext(in.IsUEFI, inv); err == nil && next > *r.Booted.Generation {
+			for _, g := range r.Generations {
+				if g.Generation == next && g.State != "GOOD" {
+					out.Reasons = append(out.Reasons, RestartImage)
+				}
+			}
+		}
+	}
+	if r.Updates.Recovery.Restart {
+		out.Reasons = append(out.Reasons, RestartRecovery)
+	}
+	if r.Updates.Loader.Restart {
+		out.Reasons = append(out.Reasons, RestartLoader)
+	}
+	out.Needed = len(out.Reasons) > 0
+	return out
 }
 
 // fellBack sets the fall-back fields of r.Booted, which is a generation or a

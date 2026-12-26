@@ -55,6 +55,8 @@ type machine struct {
 	tier string
 	good map[string]bool // systemd-boot files (as signed) that start
 	old  uint16          // vintner's own boot entry
+
+	beforeConfirm func()
 }
 
 func newPayload(t *testing.T, version string) *payload.Payload {
@@ -143,11 +145,22 @@ func (m *machine) boot() string {
 			m.t.Fatalf("two power-ons in a row did not start: main %s, next %s", m.version(mainDir), m.version(nextDir))
 		}
 	}
+	if m.beforeConfirm != nil {
+		m.beforeConfirm()
+	}
 	msg, err := Confirm(m.o)
 	if err != nil {
 		m.t.Fatalf("Confirm: %v", err)
 	}
 	return msg
+}
+
+// is checks what a product is told.
+func (m *machine) is(want string, restart bool) {
+	m.t.Helper()
+	if s, err := Check(m.o); err != nil || s.State != want || s.Restart != restart {
+		m.t.Errorf("Check: %+v, %v; want %s, restart %v", s, err, want, restart)
+	}
 }
 
 func (m *machine) shutdown() (string, bool) {
@@ -212,11 +225,15 @@ func TestAnUpdateThatWorksIsPutInPlaceAfterItsTrial(t *testing.T) {
 		if msg, changed := m.shutdown(); changed || !strings.Contains(msg, "up to date") {
 			t.Fatalf("without an update: %q", msg)
 		}
+		m.is("current", false)
 		m.o.Payload = newPayload(t, "2")
+		m.is("waiting", true)
 		m.works("2")
 		if _, changed := m.shutdown(); !changed {
 			t.Fatal("the update was not prepared")
 		}
+		m.is("trial", true)
+		m.beforeConfirm = func() { m.is("trial", false) }
 		if m.version(mainDir) != "systemd-boot 1" || m.version(removableDir) != "systemd-boot 1" {
 			t.Fatal("Stage touched the loader that works")
 		}
@@ -227,6 +244,7 @@ func TestAnUpdateThatWorksIsPutInPlaceAfterItsTrial(t *testing.T) {
 			t.Errorf("Confirm: %q", msg)
 		}
 		m.clean("after the trial", "2")
+		m.is("current", false)
 		if msg, changed := m.shutdown(); changed || !strings.Contains(msg, "up to date") {
 			t.Errorf("after the update: %q", msg)
 		}
@@ -238,9 +256,12 @@ func TestAnUpdateThatDoesNotStartIsGivenUp(t *testing.T) {
 		m := newMachine(t, tier)
 		m.o.Payload = newPayload(t, "2") // version 2 does not start
 		m.shutdown()
+		m.beforeConfirm = func() { m.is("failed", false) }
 		if msg := m.boot(); !strings.Contains(msg, "did not start") {
 			t.Errorf("Confirm: %q", msg)
 		}
+		m.is("failed", false)
+		m.beforeConfirm = nil
 		m.clean("after the failure", "1")
 		if msg, changed := m.shutdown(); changed || !strings.Contains(msg, "not tried again") {
 			t.Errorf("the same update again: %q", msg)
@@ -336,6 +357,11 @@ func TestStageLeavesTheMachineAloneWhenItCannotFallBackOrFinish(t *testing.T) {
 		}
 		if _, err := os.Stat(m.o.esp(nextDir)); !os.IsNotExist(err) {
 			t.Errorf("%s: files were written", name)
+		}
+		if name == "another one-time boot" { // passes by itself
+			m.is("waiting", true)
+		} else {
+			m.is("blocked", false)
 		}
 	}
 }

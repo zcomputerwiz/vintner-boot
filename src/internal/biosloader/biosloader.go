@@ -31,6 +31,7 @@ import (
 	"github.com/zcomputerwiz/vintner-boot/src/internal/grubenv"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/payload"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/testpoint"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/updatestate"
 )
 
 const (
@@ -335,6 +336,46 @@ func Status(ctx context.Context, o Options) (string, error) {
 		msg += "; update: " + st.Phase
 	}
 	return msg, nil
+}
+
+// Check says how far the update is, for products; it changes nothing.
+func Check(ctx context.Context, o Options) (updatestate.Status, error) {
+	o.fill()
+	none := updatestate.Status{}
+	running := Running(o.Cmdline)
+	if running == "" {
+		return updatestate.Status{State: updatestate.Off, Detail: NoSupport}, nil
+	}
+	st, err := LoadState(o.StateFile)
+	if err != nil {
+		return none, err
+	}
+	_, same, id, err := o.installed(ctx)
+	if err != nil {
+		return none, err
+	}
+	given := updatestate.Status{State: updatestate.Failed, Detail: "the new boot loader did not start this machine: the old one stays"}
+	if st != nil {
+		req, err := o.request()
+		if err != nil {
+			return none, err
+		}
+		switch {
+		case st.Phase == Promoting || (st.Phase != Failed && running == st.Slot):
+			return updatestate.Status{State: updatestate.Trial, Detail: "the new boot loader started this machine; a healthy boot puts it in place"}, nil
+		case st.Phase == Armed && req != "" && st.Update == id:
+			return updatestate.Status{State: updatestate.Trial, Detail: "the next boot tries the new boot loader once", Restart: true}, nil
+		case st.Phase == Armed && req == "" && st.Update == id: // Confirm has yet to write it down
+			return given, nil
+		}
+	}
+	switch {
+	case same:
+		return updatestate.Status{State: updatestate.Current}, nil
+	case st != nil && st.Phase == Failed && st.Update == id:
+		return given, nil
+	}
+	return updatestate.Status{State: updatestate.Waiting, Detail: "the boot loader is older than the installed package: the next restart tries the new one", Restart: true}, nil
 }
 
 // Stage writes the payload's loader to the half that is not in use and asks for

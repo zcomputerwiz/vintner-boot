@@ -32,8 +32,10 @@ import (
 	"github.com/zcomputerwiz/vintner-boot/src/internal/payload"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/publish"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/secureboot"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/state"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/testpoint"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/uki"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/updatestate"
 )
 
 // Steps is how many steps Stage has when it writes a slot: building the image,
@@ -65,6 +67,7 @@ type Options struct {
 	}
 	Verifier secureboot.Verifier
 	Free     func(dir string) (uint64, error) // free bytes of the file system
+	View     *state.View                      // Check only: boot storage as scanned, so that nothing is hashed twice
 	Progress func(step int)                   // called at the start of each of the Steps; can be nil
 }
 
@@ -199,6 +202,12 @@ func record(m *manifest.Manifest, slot string) *manifest.Recovery {
 // intact says whether a slot holds what the manifest records.
 func (o *Options) intact(r *manifest.Recovery) bool {
 	same := func(name, want string) bool {
+		if o.View != nil {
+			if dir := filepath.Base(filepath.Dir(name)); dir != "Linux" {
+				return o.View.BIOSDirs[dir][filepath.Base(name)] == want
+			}
+			return o.View.UEFIFiles[filepath.Base(name)] == want
+		}
 		b, err := os.ReadFile(name)
 		return err == nil && sum(b) == want
 	}
@@ -219,29 +228,30 @@ func (o *Options) intact(r *manifest.Recovery) bool {
 	return r.UEFI != nil || r.BIOS != nil
 }
 
-// plan names the slot to write, or "" and why there is none.
-func (o *Options) plan(m *manifest.Manifest, version string) (slot, why string) {
+// plan names the slot to write, or "" and why there is none, in a word of
+// updatestate and in words for people.
+func (o *Options) plan(m *manifest.Manifest, version string) (slot, word, why string) {
 	a, b := record(m, "a"), record(m, "b")
 	if a == nil || b == nil {
-		return "", "this installation has no two recovery images: nothing to update"
+		return "", updatestate.None, "this installation has no two recovery images: nothing to update"
 	}
 	aOK, bOK := o.intact(a), o.intact(b)
 	switch {
 	case !aOK: // B is the one to keep, or there is nothing to lose
-		return "a", ""
+		return "a", "", ""
 	case !bOK:
-		return "b", ""
+		return "b", "", ""
 	case a.Version == version && b.Version == version:
-		return "", "the recovery images are up to date"
+		return "", updatestate.Current, "the recovery images are up to date"
 	case a.Version == version:
 		if o.started(version) {
-			return "b", ""
+			return "b", "", ""
 		}
-		return "", "the recovery image is up to date; the backup keeps the version before it until this one has started once"
+		return "", updatestate.Trial, "the recovery image is up to date; the backup keeps the version before it until this one has started once"
 	case b.Version == version && !o.started(version):
-		return "", "not now: the backup has this version already, and it has not started yet"
+		return "", updatestate.Trial, "not now: the backup has this version already, and it has not started yet"
 	}
-	return "a", ""
+	return "a", "", ""
 }
 
 // Status says how the recovery images compare with the payload.
@@ -251,15 +261,55 @@ func Status(o Options, m *manifest.Manifest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	slot, why := o.plan(m, v)
+	slot, _, why := o.plan(m, v)
 	if slot == "" {
 		return why, nil
 	}
+	return o.due(m, slot, v), nil
+}
+
+// due says in words why a slot is to be written.
+func (o *Options) due(m *manifest.Manifest, slot, v string) string {
 	r := record(m, slot)
 	if !o.intact(r) {
-		return fmt.Sprintf("recovery image %s is damaged: the next shutdown writes it again", slot), nil
+		return fmt.Sprintf("recovery image %s is damaged: the next shutdown writes it again", slot)
 	}
-	return fmt.Sprintf("recovery image %s is %s and the package has %s: the next shutdown updates it", slot, r.Version, v), nil
+	return fmt.Sprintf("recovery image %s is %s and the package has %s: the next shutdown updates it", slot, r.Version, v)
+}
+
+// Check is Status in a form for products. It takes the payload's files from its
+// MANIFEST (payload.List) and does not read them.
+func Check(o Options, m *manifest.Manifest) (updatestate.Status, error) {
+	o.fill()
+	v, err := o.version()
+	if err != nil {
+		return updatestate.Status{}, err
+	}
+	slot, word, why := o.plan(m, v)
+	if slot == "" {
+		return updatestate.Status{State: word, Detail: why}, nil
+	}
+	// The room that Stage asks for, as near as it can be known without the image.
+	size := int64(margin)
+	r := record(m, slot)
+	for _, name := range []string{payload.RecoveryKern, payload.RecoveryInit} {
+		st, err := os.Stat(o.Payload.Path(name))
+		if err != nil {
+			return updatestate.Status{}, err
+		}
+		if r.UEFI != nil {
+			size += st.Size()
+		}
+		if r.BIOS != nil {
+			size += st.Size()
+		}
+	}
+	if free, err := o.Free(o.BootStorageDir); err != nil {
+		return updatestate.Status{}, err
+	} else if free < uint64(size) {
+		return updatestate.Status{State: updatestate.Blocked, Detail: fmt.Sprintf("boot storage has %d MiB free and the update needs %d MiB", free>>20, size>>20)}, nil
+	}
+	return updatestate.Status{State: updatestate.Waiting, Detail: o.due(m, slot, v), Restart: true}, nil
 }
 
 // asked says whether somebody asked for the recovery image at the next boot. It
@@ -287,7 +337,7 @@ func Stage(ctx context.Context, o Options, m *manifest.Manifest) (string, error)
 	if err != nil {
 		return "", err
 	}
-	slot, why := o.plan(m, v)
+	slot, _, why := o.plan(m, v)
 	if slot == "" {
 		return why, nil
 	}
