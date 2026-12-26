@@ -613,11 +613,11 @@ def main():
             # Check E5
             ok = True
             evid_parts = []
-            if curr_gens != [1, 2, 3]:
+            if curr_gens != [1, 3]:
                 ok = False
-                evid_parts.append(f"generations={curr_gens}, expected [1, 2, 3]")
+                evid_parts.append(f"generations={curr_gens}, expected [1, 3]")
             else:
-                evid_parts.append("exactly generations [1, 2, 3] present")
+                evid_parts.append("exactly generations [1, 3] present: 3 replaced 2, which no boot had tried")
 
             if m_curr.get("next_generation") != 4:
                 ok = False
