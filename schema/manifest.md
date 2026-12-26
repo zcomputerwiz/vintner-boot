@@ -22,6 +22,10 @@ A copy is **valid** if it has both lines, the hash matches, and the JSON parses 
 
 **Reading:** read both copies and use the valid one with the higher `seq`. If neither is valid, the installation is damaged. The health service reports it, the publisher refuses to publish, and recovery offers to rebuild the manifest from the files on boot storage.
 
+**A field that the reader does not know:** a copy with one is not valid for a program that writes the manifest, because the field would be lost. `vintner status`, `vintner next-boot` and `vintner bless --recovery` write no manifest and ignore the field, because they also run from a recovery image, which can be much older than the installed vintner. A change that these three could get wrong by ignoring it needs a new `format`.
+
+**Adding a field:** an installed vintner that is taken back to the version before must still find a valid copy. A new field may therefore be written only one stable release after the first one that can read it.
+
 **Writing:** every change goes to the copy that does *not* hold the current highest valid `seq`. It is written with `seq` + 1, using these steps:
 
 1. truncate and write the file;
