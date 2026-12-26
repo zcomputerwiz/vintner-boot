@@ -7,6 +7,7 @@
 #
 # "losetup -P" returns before udev has probed the new device. Until then a
 # partition's node can be missing, and blkid on it exits 2 without a message.
+# A node left from another device can also carry the name; its number differs.
 set -euo pipefail
 
 image=${*: -1}
@@ -22,7 +23,8 @@ for _ in $(seq 50); do
 	sudo udevadm settle 2>/dev/null || true
 	have=0
 	for p in "/sys/class/block/$name/$name"p*; do
-		if [ -b "/dev/${p##*/}" ] && sudo dd "if=/dev/${p##*/}" of=/dev/null bs=512 count=1 status=none 2>/dev/null; then
+		if [ "$(stat -c %Hr:%Lr "/dev/${p##*/}" 2>/dev/null)" = "$(cat "$p/dev" 2>/dev/null)" ] &&
+			sudo dd "if=/dev/${p##*/}" of=/dev/null bs=512 count=1 status=none 2>/dev/null; then
 			have=$((have + 1))
 		fi
 	done
@@ -32,6 +34,6 @@ for _ in $(seq 50); do
 	fi
 	sleep 0.2
 done
-echo "loop-attach: only $have of $want partitions of $image can be read on $dev" >&2
+echo "loop-attach: only $have of $want partitions of $image are ready on $dev" >&2
 sudo losetup -d "$dev" || true
 exit 1
