@@ -21,6 +21,14 @@ The line that each service prints ends with the time its steps took, for example
 
 If somebody holds the power button all the same, nothing is lost: see "Power cuts" in both pages.
 
+## The weekly check
+
+Once a week a shutdown reads the recovery images and the installed package as a whole, also when there is nothing to update ([`recovery-update.md`](recovery-update.md), "How damage is noticed"). The first shutdown after an installation does it too.
+
+- **What a person sees.** The shutdown takes a little longer, with no message and no `/run/vintner/update.json`, because nothing is being changed. A disk that starts on both firmwares has about 130 MB to read, one for a single firmware about 80: one or two seconds on a hard disk that reads 100 MB a second, several on a slower or busy one. A damaged image is written again right away, and that is an update with its steps and its file.
+- **When it waits.** In the cases below, like an update: a laptop on a nearly empty battery does not do it. On a battery with 20 % or more it does. A laptop that is only ever switched off on battery would otherwise never be checked.
+- **Never at the end of a start that only installs updates** ([`update-boots.md`](update-boots.md)): neither service runs in such a start. The shutdown before it can be the one with the check.
+
 ## When an update waits
 
 At a shutdown, both services do nothing, and say why, when
