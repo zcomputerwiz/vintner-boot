@@ -114,7 +114,7 @@ func runLoaderUpdate(args []string, stdout, stderr io.Writer) int {
 		o.Retry = *retry
 	}
 	if sub != "confirm" {
-		if o.Payload, err = payload.Open(*payloads); err != nil {
+		if o.Payload, err = payload.OpenPart(*payloads, "uefi/"); err != nil {
 			return fail(err)
 		}
 	}

@@ -89,7 +89,10 @@ echo "SERVICE: $(systemctl is-active vintner-recovery-update.service)"
 # One long line, read by the rows: no kernel message (it mounts a file system) may land in it.
 read -r level _ < /proc/sys/kernel/printk
 echo 1 > /proc/sys/kernel/printk
+sectors() { awk '{ print $3 }' /sys/block/vda/stat; }
+before=$(sectors)
 echo "STATUS: $(/usr/sbin/vintner status --json | tr -d ' \n')"
+echo "STATUS-READ: $((($(sectors) - before) / 2048))"
 sleep 0.2 # until the serial port has it all
 echo "$level" > /proc/sys/kernel/printk
 echo "SB: $(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | tr -d ' ')"
@@ -201,6 +204,10 @@ told() { # state of the recovery update, reasons for a restart: what a product r
 	grep -a '^STATUS: ' "$LOG" | grep -aF "\"updates\":{\"recovery\":{\"state\":\"$1\"" | grep -aF "\"loader\":{\"state\":\"$LOADER\"" | grep -aF "$2" >/dev/null
 }
 check 1b-product-is-told "the recovery image waits for a restart" told waiting '"restart":{"needed":true,"reasons":["recovery"]}'
+# In all, the images on boot storage are more than 100 MB.
+status_read() { grep -a '^STATUS-READ: ' "$LOG" | tr -dc 0-9; }
+r1c() { [ -n "$(status_read)" ] && [ "$(status_read)" -lt 40 ]; }
+check 1c-status-reads-no-image "$(status_read) MB read" r1c
 keymap() { mtype -i "$BS" ::/vintner/state/recovery-keymap 2>/dev/null || true; }
 r1a() { says "recovery uses the keyboard layout de-nodeadkeys now" && [ "$(keymap)" = de-nodeadkeys ]; }
 check 1a-keyboard-layout-passed-on "on boot storage: $(keymap)" r1a
@@ -262,6 +269,28 @@ check 11-up-to-date "$(line)" r11
 check 11b-product-is-told "all in place" told current '"restart":{"needed":false,"reasons":[]}'
 boot
 check 12-rewritten-recovery-starts "recovery A, version $V2" recovery_ran a "$V2"
+
+# 5. The backup is damaged and as large as before. Most shutdowns do not read it; one a
+# week does.
+FILE=::/EFI/Linux/vintner-recovery-b.efi
+[ "$FIRMWARE" = uefi ] || FILE=::/vintner/bios/recovery-b/initrd.img
+mcopy -n -i "$BS" "$FILE" "$OUT/flip"
+printf '\xff\x00\xff\x00' | dd of="$OUT/flip" bs=1 seek="$(($(stat -c %s "$OUT/flip") / 2))" conv=notrunc status=none
+B_BEFORE=$(slot_sum b)
+mcopy -o -i "$BS" "$OUT/flip" "$FILE"
+rm "$OUT/flip"
+B_DAMAGED=$(slot_sum b)
+prepare
+boot
+r13() { os_booted && [ "$B_DAMAGED" != "$B_BEFORE" ] && says "the recovery images are up to date" && [ "$(slot_sum b)" = "$B_DAMAGED" ]; }
+check 13-usual-shutdown-reads-no-image "$(line)" r13
+root_mount
+CHECKED=$(sudo cat "$MNT/var/lib/vintner/recovery-checked")
+echo 2020-01-01T00:00:00Z | sudo tee "$MNT/var/lib/vintner/recovery-checked" >/dev/null
+root_umount
+boot
+r14() { os_booted && [ -n "$CHECKED" ] && says "recovery image b was damaged and is written again ($V2)"; }
+check 14-weekly-check-repairs "$(line); the check before was at $CHECKED" r14
 
 rm -f "$DISK" "$BASE_RAW"
 if [ "$FAILED" != 0 ]; then

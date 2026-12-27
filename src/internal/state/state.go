@@ -49,11 +49,101 @@ type View struct {
 	// SideLoaded lists paths of side-loaded files in /loader/addons/,
 	// /loader/credentials/ or *.extra.d directories.
 	SideLoaded []string
+	// Quick says that this is a ScanQuick: the hashes of the images are the recorded
+	// ones and not those of the contents.
+	Quick bool
 }
 
 // Scan builds a View from a mounted boot storage directory.
 // A missing directory is an empty set, not an error.
-func Scan(bootStorage string) (*View, error) {
+func Scan(bootStorage string) (*View, error) { return scan(bootStorage, fileSHA256) }
+
+// Unread is the hash a ScanQuick gives a file that it did not read and that has no
+// record, or not the recorded size. It matches no record.
+const Unread = "unread"
+
+// smallFile is the size up to which ScanQuick reads a file all the same: the boot
+// entries and slot.cfg.
+const smallFile = 64 << 10
+
+// ScanQuick is a Scan that does not read the images, which are hundreds of megabytes:
+// a program that runs at every start must not take that time on a hard disk. A file
+// with the recorded size gets the recorded hash. The manifest has no sizes for the
+// files of a BIOS slot, so of those only the presence is checked. The files of STAGED
+// images are read: whether such an image is complete depends on their contents
+// (Reconcile, rules 1 and 6), and for no other image does Reconcile use a hash.
+func ScanQuick(bootStorage string, m *manifest.Manifest) (*View, error) {
+	files := recordedFiles(m)
+	v, err := scan(bootStorage, func(path string) (string, error) {
+		info, err := os.Stat(path)
+		if err != nil {
+			return "", err
+		}
+		rel, err := filepath.Rel(bootStorage, path)
+		if err != nil {
+			return "", err
+		}
+		dir, name := filepath.Split(rel)
+		if e, ok := bls.Parse(name); ok {
+			name = e.Stem // without the counter
+		}
+		r, ok := files[filepath.ToSlash(dir)+name]
+		switch {
+		case info.Size() <= smallFile || r.read:
+			return fileSHA256(path)
+		case !ok || (r.size != 0 && r.size != info.Size()):
+			return Unread, nil
+		}
+		return r.sha, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	v.Quick = true
+	return v, nil
+}
+
+// recordedFile is what the manifest says of a file.
+type recordedFile struct {
+	sha  string
+	size int64 // 0: not recorded
+	read bool  // the contents matter
+}
+
+// recordedFiles maps the images' files, below boot storage and for a UKI without
+// counter and suffix, to their records.
+func recordedFiles(m *manifest.Manifest) map[string]recordedFile {
+	files := map[string]recordedFile{}
+	uefi := func(dir, stem string, f *manifest.UEFIFile, read bool) {
+		if f != nil {
+			files[dir+stem] = recordedFile{f.SHA256, int64(f.Size), read}
+		}
+	}
+	bios := func(dir string, f *manifest.BIOSFiles, read bool) {
+		if f != nil {
+			files["vintner/bios/"+dir+"/vmlinuz"] = recordedFile{sha: f.Files.Vmlinuz, read: read}
+			files["vintner/bios/"+dir+"/initrd.img"] = recordedFile{sha: f.Files.InitrdImg, read: read}
+		}
+	}
+	for _, img := range m.Images {
+		staged, stem, dir := img.State == "STAGED", "vintner-os-"+strconv.Itoa(img.Generation), "EFI/Linux/"
+		if img.Layout == manifest.LayoutProfiles {
+			dir = "EFI/vintner/"
+		}
+		uefi(dir, stem, img.UEFI, staged)
+		for _, vr := range img.Variants {
+			uefi("EFI/Linux/", bls.VariantStem(img.Generation, vr.ID), vr.UEFI, staged)
+		}
+		bios("os-"+strconv.Itoa(img.Generation), img.BIOS, staged)
+	}
+	for _, rec := range m.Recovery {
+		uefi("EFI/Linux/", "vintner-recovery-"+rec.Slot, rec.UEFI, false)
+		bios("recovery-"+rec.Slot, rec.BIOS, false)
+	}
+	return files
+}
+
+func scan(bootStorage string, sum func(path string) (string, error)) (*View, error) {
 	v := &View{UEFIFiles: map[string]string{}, ProfileUKIs: map[string]string{}, EntryFiles: map[string]string{},
 		BIOSDirs: map[string]map[string]string{}}
 
@@ -64,7 +154,7 @@ func Scan(bootStorage string) (*View, error) {
 	}
 	for _, e := range entries {
 		if !e.IsDir() {
-			if v.UEFIFiles[e.Name()], err = fileSHA256(filepath.Join(efiDir, e.Name())); err != nil {
+			if v.UEFIFiles[e.Name()], err = sum(filepath.Join(efiDir, e.Name())); err != nil {
 				return nil, err
 			}
 		}
@@ -76,7 +166,7 @@ func Scan(bootStorage string) (*View, error) {
 	}
 	for _, e := range entries {
 		if !e.IsDir() {
-			if v.ProfileUKIs[e.Name()], err = fileSHA256(filepath.Join(profDir, e.Name())); err != nil {
+			if v.ProfileUKIs[e.Name()], err = sum(filepath.Join(profDir, e.Name())); err != nil {
 				return nil, err
 			}
 		}
@@ -90,7 +180,7 @@ func Scan(bootStorage string) (*View, error) {
 	for _, e := range entries {
 		if !e.IsDir() {
 			v.LoaderEntries = append(v.LoaderEntries, e.Name())
-			if v.EntryFiles[e.Name()], err = fileSHA256(filepath.Join(entriesDir, e.Name())); err != nil {
+			if v.EntryFiles[e.Name()], err = sum(filepath.Join(entriesDir, e.Name())); err != nil {
 				return nil, err
 			}
 		}
@@ -116,7 +206,7 @@ func Scan(bootStorage string) (*View, error) {
 		v.BIOSDirs[e.Name()] = map[string]string{}
 		for _, f := range files {
 			if !f.IsDir() {
-				if v.BIOSDirs[e.Name()][f.Name()], err = fileSHA256(filepath.Join(slot, f.Name())); err != nil {
+				if v.BIOSDirs[e.Name()][f.Name()], err = sum(filepath.Join(slot, f.Name())); err != nil {
 					return nil, err
 				}
 			}
@@ -344,6 +434,21 @@ func (v *View) variantFiles(img manifest.Image) (present, verify bool) {
 func (v *View) FilesVerify(img manifest.Image, uefi, bios bool) bool {
 	_, allPresent, _, biosFiles := v.inPlace(img, uefi, bios)
 	return allPresent && v.uefiVerifies(img, uefi) && (!bios || biosFiles)
+}
+
+// Damaged reports the images whose files are all there and are not the published ones,
+// after a Scan. Reconcile takes no notice of it, because nothing repairs such an image
+// but the next publish. CheckHealth does the same for the recovery images.
+func Damaged(m *manifest.Manifest, v *View) []string {
+	uefi := m.Firmware == "uefi" || m.Firmware == "both"
+	bios := m.Firmware == "bios" || m.Firmware == "both"
+	var out []string
+	for _, img := range m.Images {
+		if _, all, _, _ := v.inPlace(img, uefi, bios); img.State != "STAGED" && all && !v.FilesVerify(img, uefi, bios) {
+			out = append(out, fmt.Sprintf("generation %d is damaged: its files on boot storage are not the published ones", img.Generation))
+		}
+	}
+	return out
 }
 
 func (v *View) counter(g int) string {

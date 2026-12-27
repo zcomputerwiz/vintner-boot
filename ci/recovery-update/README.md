@@ -8,6 +8,7 @@ The newer package is the package under test with another recovery version (`ci/l
 |---|---|
 | 1 | Somebody asked for recovery at the next boot: the shutdown leaves the images alone. The service was started by the boot |
 | 1b, 5b, 11b | `vintner status --json` tells a product the state of the update and whether a restart helps: `waiting`, `trial`, `current` ([`docs/status.md`](../../docs/status.md)) |
+| 1c | `vintner status` reads less than 40 MB from the disk; the images on boot storage are more than 100 |
 | 1a | The keyboard layout, which was set after the install, is on boot storage since that shutdown |
 | 2 | The installed recovery A starts |
 | 2b | It uses that layout |
@@ -24,5 +25,7 @@ The newer package is the package under test with another recovery version (`ci/l
 | 10 | The shutdown after it writes recovery A again, with the backup's settings |
 | 11 | Everything is up to date |
 | 12 | The rewritten recovery A starts |
+| 13 | A few bytes in the middle of the backup are changed: a usual shutdown does not read it and leaves it |
+| 14 | The last check is made to look old: the next shutdown reads the images and writes the backup again |
 
 Results: `ci/out/recovery-update/<firmware>/rows.tsv`; the console of each start is in `<n>.txt`.

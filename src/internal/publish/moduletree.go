@@ -88,7 +88,16 @@ func ComputeModuleTree(rootDir, abi string) (*manifest.ModuleTree, error) {
 	if err != nil {
 		return nil, fmt.Errorf("kernel %s: %w", vmlinuzPath, err)
 	}
+	tree, err := computeModules(rootDir, abi)
+	if err != nil {
+		return nil, err
+	}
+	tree.KernelSHA256 = kSHA
+	return tree, nil
+}
 
+// computeModules is ComputeModuleTree without the kernel, which is not read.
+func computeModules(rootDir, abi string) (*manifest.ModuleTree, error) {
 	depPath := filepath.Join(rootDir, "lib", "modules", abi, "modules.dep")
 	depSHA, err := fileSHA256(depPath)
 	if err != nil {
@@ -102,7 +111,6 @@ func ComputeModuleTree(rootDir, abi string) (*manifest.ModuleTree, error) {
 	}
 
 	return &manifest.ModuleTree{
-		KernelSHA256:     kSHA,
 		ModulesDepSHA256: depSHA,
 		DKMSSHA256:       dkmsSHA,
 	}, nil
@@ -153,7 +161,10 @@ func StaleReports(m *manifest.Manifest, rootDir string) []string {
 		if img.Generation != newest[img.Kernel.ABI] {
 			continue
 		}
-		cur, err := ComputeModuleTree(rootDir, img.Kernel.ABI)
+		if _, err := os.Stat(filepath.Join(rootDir, "boot", "vmlinuz-"+img.Kernel.ABI)); err != nil {
+			continue
+		}
+		cur, err := computeModules(rootDir, img.Kernel.ABI)
 		if err != nil {
 			continue // the kernel or its modules are gone: publish flags that as stale
 		}

@@ -78,7 +78,7 @@ func runBIOSLoaderUpdate(a biosLoaderArgs, stdout, stderr io.Writer) int {
 	}
 	var pay *payload.Payload
 	if a.sub != "confirm" {
-		if pay, err = payload.Open(a.payloads); err != nil {
+		if pay, err = payload.OpenPart(a.payloads, "bios/"); err != nil {
 			return fail(err)
 		}
 	}

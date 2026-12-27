@@ -58,7 +58,11 @@ func (p *Payload) Path(rel string) string { return filepath.Join(p.Dir, filepath
 // Open reads dir/MANIFEST, hashes every file it lists, and refuses a directory
 // where a listed file is missing or differs, a file is not listed, or a file a
 // deployment needs is absent.
-func Open(dir string) (*Payload, error) {
+func Open(dir string) (*Payload, error) { return OpenPart(dir, "") }
+
+// OpenPart is Open for a program that uses only the files below one directory of the
+// payload, "uefi/" or "bios/": the contents of the others are not read.
+func OpenPart(dir, part string) (*Payload, error) {
 	p, err := List(dir)
 	if err != nil {
 		return nil, err
@@ -66,6 +70,9 @@ func Open(dir string) (*Payload, error) {
 
 	var bad []string
 	for name, want := range p.Files {
+		if !strings.HasPrefix(name, part) {
+			continue
+		}
 		got, err := hashFile(p.Path(name))
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
