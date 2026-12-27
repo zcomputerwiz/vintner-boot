@@ -48,6 +48,25 @@ activate() {
 	[ -n "$vgs" ] && lvm vgchange -ay --sysinit --config "activation { read_only_volume_list = [ $vgs ] }" >/dev/null 2>&1
 }
 find_root() { case $spec in /dev/*) [ -b "$spec" ] && echo "$spec" ;; *) findfs "$spec" 2>/dev/null ;; esac; }
+# A disk can be slower than another one that is there already: wait_for CMD... runs CMD until
+# it prints something, up to 15 s after the first disk was there.
+began=$(cut -d. -f1 /proc/uptime)
+wait_for() {
+	told=''
+	while [ -z "$("$@" 2>/dev/null)" ] && [ $(($(cut -d. -f1 /proc/uptime) - began)) -lt 15 ]; do
+		[ -n "$told" ] || echo "waiting for the disk of the installed system"
+		told=1
+		sleep 1
+	done
+}
+# The root, or a LUKS device that may hold it.
+root_or_luks() {
+	activate
+	find_root
+	for d in $(awk 'NR > 2 {print "/dev/" $4}' /proc/partitions); do
+		cryptsetup isLuks "$d" 2>/dev/null && { echo "$d"; return; }
+	done
+}
 
 # manifest_root: "<root.uuid> <device>" from the valid manifest copy with the
 # highest seq on boot storage (schema/manifest.md). A copy is used only if
@@ -103,6 +122,7 @@ manifest_root() {
 root=absent ro=no bsdev=
 spec=$(arg root)
 if [ -z "$spec" ]; then
+	wait_for manifest_root
 	r=$(manifest_root)
 	if [ -n "$r" ]; then
 		spec=UUID=${r%% *} bsdev=${r#* }
@@ -127,6 +147,7 @@ fi
 [ -n "$keymap" ] && keymap "$keymap"
 if [ -n "$spec" ]; then
 	root=failed
+	wait_for root_or_luks
 	activate
 	dev=$(find_root)
 	if [ -z "$dev" ]; then
