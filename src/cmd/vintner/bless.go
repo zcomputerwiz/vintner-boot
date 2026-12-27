@@ -221,7 +221,7 @@ func cmdBless(args []string) {
 	// would hide it from reconciliation.
 	for _, img := range m.Images {
 		if img.Generation == bootedGen && img.State == "STAGED" {
-			v, err := state.Scan(*bootStorage)
+			v, err := state.ScanQuick(*bootStorage, m)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "vintner bless: failed to scan boot storage: %v\n", err)
 				osExit(1)
@@ -298,7 +298,7 @@ func cmdBless(args []string) {
 
 	origImages := append([]manifest.Image(nil), m.Images...)
 
-	v, err := state.Scan(*bootStorage)
+	v, err := state.ScanQuick(*bootStorage, m)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "vintner bless: failed to scan boot storage: %v\n", err)
 		osExit(1)

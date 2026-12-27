@@ -9,13 +9,34 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
+	"github.com/zcomputerwiz/vintner-boot/src/internal/atomicfile"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/efivar"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/manifest"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/payload"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/publish"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/recoveryupdate"
 )
+
+// Every shutdown looks whether an update is due, and reads the images themselves only
+// this often: on a hard disk it takes seconds.
+const recoveryCheckEvery = 7 * 24 * time.Hour
+
+// recoveryCheckedFile holds the time of the last shutdown that read them.
+const recoveryCheckedFile = "/var/lib/vintner/recovery-checked"
+
+// recoveryCheckDue says whether the images are to be read again. A time in the future
+// is one from before the clock was set right.
+func recoveryCheckDue(file string, now time.Time) bool {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return true
+	}
+	last, err := time.Parse(time.RFC3339, strings.TrimSpace(string(b)))
+	return err != nil || last.After(now) || now.Sub(last) >= recoveryCheckEvery
+}
 
 func cmdRecoveryUpdate(args []string) { osExit(runRecoveryUpdate(args, os.Stdout, os.Stderr)) }
 
@@ -35,10 +56,11 @@ func runRecoveryUpdate(args []string, stdout, stderr io.Writer) int {
 	efivars := fs.String("efivars", efivar.DefaultDir, "the efivarfs directory")
 	payloads := fs.String("payload-dir", payload.DefaultDir, "the payloads of vintner-platform")
 	sbDir := fs.String("secureboot-dir", "/etc/vintner/secureboot", "the machine key set")
-	atShutdown, keyboard := new(bool), new(string)
+	atShutdown, keyboard, checked := new(bool), new(string), new(string)
 	if sub == "stage" {
 		keyboard = fs.String("keyboard-file", recoveryupdate.KeyboardFile, "the system's keyboard setting, whose layout recovery gets")
-		atShutdown = fs.Bool("at-shutdown", false, "do nothing unless the system is shutting down (for vintner-recovery-update.service)")
+		atShutdown = fs.Bool("at-shutdown", false, "do nothing unless the system is shutting down, and read the images only when one is due or once a week (for vintner-recovery-update.service)")
+		checked = fs.String("checked-file", recoveryCheckedFile, "with --at-shutdown: when the images were last read")
 	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
@@ -72,7 +94,19 @@ func runRecoveryUpdate(args []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	o := recoveryupdate.Options{BootStorageDir: dir, EFIVarDir: *efivars, SecureBootDir: *sbDir}
-	if o.Payload, err = payload.Open(*payloads); err != nil {
+	o.Quick = *atShutdown && !recoveryCheckDue(*checked, time.Now())
+	if *atShutdown {
+		o.Checked = func() {
+			if err := writeRecoveryChecked(*checked, time.Now()); err != nil {
+				fmt.Fprintf(stderr, "vintner recovery-update stage: %v\n", err)
+			}
+		}
+	}
+	open := payload.Open
+	if o.Quick {
+		open = payload.List
+	}
+	if o.Payload, err = open(*payloads); err != nil {
 		return fail(err)
 	}
 	var msg string
@@ -95,4 +129,11 @@ func runRecoveryUpdate(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "vintner recovery-update: %s\n", msg)
 	return 0
+}
+
+func writeRecoveryChecked(file string, now time.Time) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	return atomicfile.Write(file, []byte(now.UTC().Format(time.RFC3339)+"\n"), 0o644)
 }

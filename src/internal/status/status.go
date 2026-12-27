@@ -66,6 +66,9 @@ type Report struct {
 
 	Health  []string `json:"health"`
 	Healthy bool     `json:"healthy"`
+	// ContentsChecked says whether the images on boot storage were read and compared
+	// with their records. If not, Health rests on their names and sizes.
+	ContentsChecked bool `json:"contents_checked"`
 }
 
 // Updates says how far the installed package's recovery image and boot loader are.
@@ -274,6 +277,7 @@ func Build(in Inputs) *Report {
 	r.Health = append([]string{}, in.Reports...)
 	r.Health = append(r.Health, state.CheckHealth(m, in.View, in.EfivarsDir, in.SecureBootDir, in.IsUEFI)...)
 	r.Healthy = len(r.Health) == 0
+	r.ContentsChecked = in.View != nil && !in.View.Quick
 	return r
 }
 

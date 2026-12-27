@@ -68,6 +68,8 @@ type Options struct {
 	Verifier secureboot.Verifier
 	Free     func(dir string) (uint64, error) // free bytes of the file system
 	View     *state.View                      // Check only: boot storage as scanned, so that nothing is hashed twice
+	Quick    bool                             // Stage only: read no image unless one is due (state.ScanQuick)
+	Checked  func()                           // Stage only: called when it has read both images and they are in order; can be nil
 	Progress func(step int)                   // called at the start of each of the Steps; can be nil
 }
 
@@ -83,6 +85,9 @@ func (o *Options) fill() {
 	}
 	if o.Progress == nil {
 		o.Progress = func(int) {}
+	}
+	if o.Checked == nil {
+		o.Checked = func() {}
 	}
 	if o.Free == nil {
 		o.Free = publish.RealDiskSpaceChecker{}.FreeBytes
@@ -337,8 +342,23 @@ func Stage(ctx context.Context, o Options, m *manifest.Manifest) (string, error)
 	if err != nil {
 		return "", err
 	}
+	if o.Quick {
+		if o.View, err = state.ScanQuick(o.BootStorageDir, m); err != nil {
+			return "", err
+		}
+		slot, _, why := o.plan(m, v)
+		if slot == "" {
+			return why, nil
+		}
+		// One is due. What is written, and which slot may be, rests on the contents.
+		o.View = nil
+		if o.Payload, err = payload.Open(o.Payload.Dir); err != nil {
+			return "", err
+		}
+	}
 	slot, _, why := o.plan(m, v)
 	if slot == "" {
+		o.Checked()
 		return why, nil
 	}
 	if o.asked() {
@@ -416,6 +436,7 @@ func Stage(ctx context.Context, o Options, m *manifest.Manifest) (string, error)
 	if err := os.RemoveAll(o.bs(nextDir)); err != nil {
 		return "", err
 	}
+	o.Checked()
 	if old == v {
 		return fmt.Sprintf("recovery image %s was damaged and is written again (%s)", slot, v), nil
 	}

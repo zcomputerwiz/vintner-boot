@@ -57,8 +57,9 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	esp := fs.String("esp", "", "ESP directory (default: mount the manifest's esp.partuuid read-only)")
 	loaderState := fs.String("loader-state-file", "", "where a boot loader update is remembered between boots (default: that of vintner loader-update)")
 	asJSON := fs.Bool("json", false, "print the status as one JSON object")
+	verify := fs.Bool("verify", false, "also read every image on boot storage and compare it with its record (hundreds of megabytes)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: vintner status [--json]")
+		fmt.Fprintln(stderr, "usage: vintner status [--json] [--verify]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -96,11 +97,18 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		}
 		return fail(statusFailed, "failed", fmt.Errorf("failed to load manifest: %w", err))
 	}
-	v, err := state.Scan(dir)
+	scan := func() (*state.View, error) { return state.ScanQuick(dir, m) }
+	if *verify {
+		scan = func() (*state.View, error) { return state.Scan(dir) }
+	}
+	v, err := scan()
 	if err != nil {
 		return fail(statusFailed, "failed", fmt.Errorf("failed to scan boot storage: %w", err))
 	}
 	_, reports := state.Reconcile(m, v)
+	if *verify {
+		reports = append(reports, state.Damaged(m, v)...)
+	}
 	reports = append(reports, publish.StaleReports(m, *rootDir)...)
 	cmdline, _ := os.ReadFile(*cmdlineFile)
 
@@ -185,6 +193,10 @@ func printStatus(w io.Writer, r *status.Report) {
 		fmt.Fprintf(w, "restart needed: %s\n", strings.Join(r.Restart.Reasons, ", "))
 	}
 	if r.Healthy {
+		if !r.ContentsChecked {
+			fmt.Fprintln(w, "health: ok (the images were not read: --verify does)")
+			return
+		}
 		fmt.Fprintln(w, "health: ok")
 		return
 	}

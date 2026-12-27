@@ -3,8 +3,10 @@
 `vintner status --json` reports the installation and the boot that is running, for products to build on. WO-0010 item 4.5 (D-F) adds it. It is the data behind Windows' "did not start successfully" screen, Last Known Good Configuration and a version list. It reads boot storage read-only, writes nothing and takes no lock, so a product can call it early in boot without waiting behind a publish.
 
 ```
-vintner status [--json]
+vintner status [--json] [--verify]
 ```
+
+**The images are not read.** They are 300 MB and more, seconds on a hard disk. `status` compares the names and sizes on boot storage with the records, and reads the boot entries, `slot.cfg` and the counters. `contents_checked` is `false` then. With `--verify` it reads every image, `contents_checked` is `true`, and `health` also names an image whose contents are not the published ones (`generation N is damaged: ...`, `invalid recovery image: ...`). A product does not need that at a start. The images of a publish that was interrupted are read in any case, because their contents decide whether the publish is finished. The manifest has no sizes for the files of a BIOS slot, so without `--verify` only a missing file is noticed there. What is still read of the running system is `modules.dep` and the modules that DKMS built, to see whether an image is out of date.
 
 Flags: `--boot-storage`, `--state-dir`, `--efivars`, `--cmdline`, `--sig-enforce`, `--secureboot-dir`, `--payload-dir`, `--esp`, `--loader-state-file` (tests and the recovery image; by default boot storage is mounted read-only from `vintner.bootstorage=` on the kernel command line). Without `--json` it prints a short summary for people.
 
@@ -56,7 +58,8 @@ Flags: `--boot-storage`, `--state-dir`, `--efivars`, `--cmdline`, `--sig-enforce
     "loader": {"state": "current"}
   },
   "restart": {"needed": true, "reasons": ["recovery"]},
-  "health": [], "healthy": true
+  "health": [], "healthy": true,
+  "contents_checked": false      // true with --verify: the images were read
 }
 ```
 

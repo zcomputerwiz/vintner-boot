@@ -370,14 +370,8 @@ func TestPowerCut(t *testing.T) {
 
 func TestDamagedSlots(t *testing.T) {
 	each(t, func(t *testing.T, firmware, tier string) {
-		damage := func(x *machine, slot string) {
-			if name, err := bls.Find(x.p("EFI/Linux"), "vintner-recovery-"+slot); err == nil {
-				os.WriteFile(x.p("EFI/Linux/"+name), []byte("rubbish"), 0o644)
-			}
-			os.RemoveAll(x.p("vintner/bios/recovery-" + slot))
-		}
 		x := install(t, firmware, tier)
-		damage(x, "b") // A works: the backup comes first, although A is old
+		damageSlot(x, "b") // A works: the backup comes first, although A is old
 		if msg, err := x.stage(pay(t, "v2")); err != nil || !strings.Contains(msg, "image b is now v2") {
 			t.Fatalf("%q %v", msg, err)
 		}
@@ -394,8 +388,8 @@ func TestDamagedSlots(t *testing.T) {
 		}
 
 		x = install(t, firmware, tier)
-		damage(x, "a")
-		damage(x, "b")
+		damageSlot(x, "a")
+		damageSlot(x, "b")
 		if msg, err := x.stage(pay(t, "v2")); err == nil || !strings.Contains(err.Error(), "settings") {
 			t.Errorf("both damaged: %q %v", msg, err)
 		}
@@ -535,4 +529,106 @@ func TestUpdateKeymapFollowsTheSetting(t *testing.T) {
 			t.Errorf("%q: boot storage has %q, want %q", step.set, b, step.have)
 		}
 	}
+}
+
+// At most shutdowns Stage reads no image. What it writes still rests on the contents,
+// and the images count as checked only when both were read and are in order.
+func TestQuickStage(t *testing.T) {
+	each(t, func(t *testing.T, firmware, tier string) {
+		x := install(t, firmware, tier)
+		big := strings.Repeat("x", 100<<10)
+		listed := func(version string) *payload.Payload { // with images that are large enough not to be read
+			t.Helper()
+			p, err := payload.List(payloadtest.Write(t, map[string][]byte{payload.RecoveryVer: []byte(version + "\n"),
+				payload.RecoveryKern: []byte("kernel " + big), payload.RecoveryInit: []byte("initrd " + big)}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+		p := listed("v1")
+		checked := 0
+		run := func(quick bool) string {
+			t.Helper()
+			m, err := manifest.Load(x.p("vintner/state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			o := x.options(p)
+			o.Quick, o.Checked = quick, func() { checked++ }
+			msg, err := Stage(context.Background(), o, m)
+			if err != nil {
+				return err.Error()
+			}
+			return msg
+		}
+		// Both slots get the large image.
+		x.recoveryStarts("a", "v1")
+		for _, slot := range []string{"a", "b"} {
+			damageSlot(x, slot)
+			if msg := run(true); !strings.Contains(msg, "image "+slot+" was damaged") || checked != 1 {
+				t.Fatalf("%q, checked %d", msg, checked)
+			}
+			checked = 0
+		}
+		// The same size with other contents: only a whole check sees it.
+		file := x.p("vintner/bios/recovery-b/initrd.img")
+		if firmware != "bios" {
+			name, err := bls.Find(x.p("EFI/Linux"), "vintner-recovery-b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			file = x.p("EFI/Linux/" + name)
+		}
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b[len(b)/2] ^= 1
+		if err := os.WriteFile(file, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if msg := run(true); !strings.Contains(msg, "up to date") || checked != 0 {
+			t.Errorf("quick: %q, checked %d", msg, checked)
+		}
+		// Somebody asked for the recovery: the damage stays, and so does the check.
+		env, err := grubenv.Read(x.p("grub/grubenv"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.Set("VINTNER_NEXT", "recovery")
+		if err := grubenv.Write(x.p("grub/grubenv"), env); err != nil {
+			t.Fatal(err)
+		}
+		if msg := run(false); !strings.Contains(msg, "not now") || checked != 0 {
+			t.Errorf("asked for: %q, checked %d", msg, checked)
+		}
+		env.Unset("VINTNER_NEXT")
+		if err := grubenv.Write(x.p("grub/grubenv"), env); err != nil {
+			t.Fatal(err)
+		}
+		// A newer package makes A due, and only then the damage to B is seen: B comes first.
+		// The files of the package are checked before one is used.
+		p = listed("v2")
+		kernel := p.Path(payload.RecoveryKern)
+		if err := os.WriteFile(kernel, []byte("broken"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if msg := run(true); !strings.Contains(msg, "is not intact") || checked != 0 {
+			t.Errorf("a broken package: %q, checked %d", msg, checked)
+		}
+		if err := os.WriteFile(kernel, []byte("kernel "+big), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if msg := run(true); !strings.Contains(msg, "image b is now v2") || checked != 1 {
+			t.Errorf("a newer package: %q, checked %d", msg, checked)
+		}
+	})
+}
+
+func damageSlot(x *machine, slot string) {
+	if name, err := bls.Find(x.p("EFI/Linux"), "vintner-recovery-"+slot); err == nil {
+		os.WriteFile(x.p("EFI/Linux/"+name), []byte("rubbish"), 0o644)
+	}
+	os.RemoveAll(x.p("vintner/bios/recovery-" + slot))
 }

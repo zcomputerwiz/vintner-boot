@@ -3,6 +3,9 @@
 package state
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -866,5 +869,73 @@ func TestCheckHealthEntriesOfTheProfilesLayout(t *testing.T) {
 	}
 	if want := []string{"vintner-recovery-a.conf", "windows.conf", "vintner-os-2.efi"}; !reflect.DeepEqual(foreign, want) {
 		t.Errorf("foreign = %q, want %q", foreign, want)
+	}
+}
+
+// ScanQuick reads no large file but those of a STAGED image, whose contents decide
+// whether it is complete (rules 1, 1b and 6).
+func TestScanQuick(t *testing.T) {
+	bs := t.TempDir()
+	big := bytes.Repeat([]byte("x"), smallFile+1)
+	other := append(bytes.Repeat([]byte("x"), smallFile), 'y')
+	sum := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+	write := func(rel string, b []byte) {
+		t.Helper()
+		p := filepath.Join(bs, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	uefi := func(b []byte) *manifest.UEFIFile { return &manifest.UEFIFile{SHA256: sum(b), Size: len(b)} }
+	bios := func(b []byte) *manifest.BIOSFiles {
+		return &manifest.BIOSFiles{Files: manifest.BIOSFilesMap{Vmlinuz: sum(b), InitrdImg: sum(b), SlotCfg: sum(nil)}}
+	}
+	m := &manifest.Manifest{Firmware: "both", Images: []manifest.Image{
+		{Generation: 1, State: "GOOD", UEFI: uefi(big), BIOS: bios(big)},
+		{Generation: 2, State: "GOOD", UEFI: uefi(big[1:]), BIOS: bios(big), Variants: []manifest.Variant{{ID: "safe", UEFI: uefi(big)}}},
+		{Generation: 3, State: "STAGED", UEFI: uefi(big), BIOS: bios(big)},
+		{Generation: 4, State: "GOOD", Layout: manifest.LayoutProfiles, UEFI: uefi(big), BIOS: bios(big)},
+		{Generation: 5, State: "STAGED", Layout: manifest.LayoutProfiles, UEFI: uefi(big), BIOS: bios(big)},
+	}, Recovery: []manifest.Recovery{{Slot: "a", UEFI: uefi(big), BIOS: bios(big)}}}
+	for _, f := range []string{"EFI/Linux/vintner-os-1+3-0.efi", "EFI/Linux/vintner-os-2.efi", "EFI/Linux/vintner_variant-os-2-safe.efi",
+		"EFI/Linux/vintner-os-3+3.efi", "EFI/Linux/vintner-recovery-a+2-1.efi", "EFI/Linux/debian.efi", "EFI/vintner/vintner-os-4.efi", "EFI/vintner/vintner-os-5.efi"} {
+		write(f, other)
+	}
+	for _, d := range []string{"os-1", "os-2", "os-3", "os-4", "os-5", "recovery-a"} {
+		write("vintner/bios/"+d+"/vmlinuz", other)
+		write("vintner/bios/"+d+"/initrd.img", big)
+		write("vintner/bios/"+d+"/slot.cfg", []byte("changed"))
+	}
+	v, err := ScanQuick(bs, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{
+		"vintner-os-1+3-0.efi":          sum(big), // the record's
+		"vintner-os-2.efi":              Unread,   // another size
+		"vintner_variant-os-2-safe.efi": sum(big),
+		"vintner-os-3+3.efi":            sum(other), // STAGED: read
+		"vintner-recovery-a+2-1.efi":    sum(big),
+		"debian.efi":                    Unread,
+	}; !reflect.DeepEqual(v.UEFIFiles, want) {
+		t.Errorf("UEFIFiles %v", v.UEFIFiles)
+	}
+	if want := map[string]string{"vintner-os-4.efi": sum(big), "vintner-os-5.efi": sum(other)}; !reflect.DeepEqual(v.ProfileUKIs, want) {
+		t.Errorf("ProfileUKIs %v", v.ProfileUKIs)
+	}
+	for d, kernel := range map[string]string{"os-1": sum(big), "os-3": sum(other), "os-5": sum(other), "recovery-a": sum(big)} {
+		if want := map[string]string{"vmlinuz": kernel, "initrd.img": sum(big), "slot.cfg": sum([]byte("changed"))}; !reflect.DeepEqual(v.BIOSDirs[d], want) {
+			t.Errorf("%s: %v", d, v.BIOSDirs[d])
+		}
+	}
+	full, err := Scan(bs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Quick || full.Quick || full.UEFIFiles["vintner-os-1+3-0.efi"] != sum(other) {
+		t.Errorf("quick %v, full %v %v", v.Quick, full.Quick, full.UEFIFiles)
 	}
 }
