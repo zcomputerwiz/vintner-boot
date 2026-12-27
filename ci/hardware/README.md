@@ -7,6 +7,7 @@ This directory contains the tools and instructions for verifying how real PC fir
 - `ci/hardware/make-usb.sh`: Generates bootable USB disk images (`uefi.img` and `bios.img`), safely writes them to USB media, and inspects results afterwards.
 - `ci/hardware/README.md`: Instructions for human testers, test procedures, and results tables.
 - `ci/hardware/vbox-dry-run.sh`: Boots either image once in VirtualBox from WSL and checks B1 to B4 (plain boot only) by reading the disk back.
+- `ci/hardware/collect.sh`: writes down how an installed PC started, for the test of the installed system in [`docs/real-pc-test.md`](../../docs/real-pc-test.md). The images below test the firmware alone, without an installation.
 
 ## Generated Images
 

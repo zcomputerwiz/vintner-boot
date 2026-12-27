@@ -83,7 +83,7 @@ The state between boots is in `/var/lib/vintner/bios-loader-update.json`. Tested
 
 ### Test on a real BIOS PC
 
-To be done before this is switched on by default. The PC must have been installed with a vintner that has this support: `grep vintner.loader= /proc/cmdline` prints a line. Make two test packages from its `vintner-platform` package with `ci/package/test-update-deb.sh <vintner-platform.deb> <out dir> <kind>`, of the kinds `bios-loader` and `bios-loader-hang`. Have a rescue stick at hand.
+To be done before this is switched on by default. [`real-pc-test.md`](real-pc-test.md) has the same steps for a person who does not know Linux (part 3), after a test of the UEFI and the legacy start. The PC must have been installed with a vintner that has this support: `grep vintner.loader= /proc/cmdline` prints a line. Make two test packages from its `vintner-platform` package with `ci/package/test-update-deb.sh <vintner-platform.deb> <out dir> <kind>`, of the kinds `bios-loader` and `bios-loader-hang`. Have a rescue stick at hand.
 
 1. `touch /etc/vintner/bios-loader-update`, restart. `vintner loader-update status` says "up to date".
 2. Install the `bios-loader-hang` package, restart. The screen stays dark: that is the hang. Switch the PC off and on: it starts, `/proc/cmdline` still says `vintner.loader=a`, and `journalctl -b -u vintner-loader-update` says that the old boot loader stays.
