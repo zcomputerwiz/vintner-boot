@@ -188,6 +188,22 @@ check keymap-unknown "$(result keymap-unknown) $(tr -d '\r' < "$T/keymap-unknown
 QEMU_EXTRA="-device qemu-xhci -device usb-kbd" keyboard keymap-ru us,ru "" a alt-shift q ret
 check keymap-ru "$(result keymap-ru)" '^root=mounted ro=yes '
 
+# Another disk is there at once, and the installed system's disks come later: boot storage
+# 3 s after the recovery has seen the first disk, and the root 3 s after that.
+bs_with "$T/bs-late.img" "$(manifest 1 "$UUID")" "$(manifest 2 "$UUID")"
+truncate -s 64M "$T/other-disk.img"
+QEMU_EXTRA="-device virtio-scsi-pci -drive if=none,id=bs,format=raw,file=$T/bs-late.img -drive if=none,id=root,format=raw,file=$T/root.img" \
+	serial late-disks "$TEST" "$T/other-disk.img"
+await late-disks '^vintner recovery '
+for d in bs root; do
+	sleep 3
+	# Opened for both ways, so that this does not wait for a machine that is off already.
+	echo "device_add scsi-hd,drive=$d" 1<> "$T/late-disks-keys.in"
+done
+await late-disks 'VINTNER-RECOVERY-TEST' || true
+wait
+check late-disks "$(result late-disks)" '^root=mounted ro=yes .*logs=/dev/sd'
+
 serial md "$TEST vintner.root=UUID=$MD_UUID" "$T/md1.img" "$T/md2.img"
 await md 'VINTNER-RECOVERY-TEST' || true
 wait
