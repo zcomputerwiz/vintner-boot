@@ -55,15 +55,22 @@ for kind in same bios-loader bios-loader-hang; do
 done
 root_mount
 sudo cp "$OUT/vintner-testpoints" "$MNT/usr/local/sbin/vintner-testpoints"
+sudo cp ci/hardware/collect.sh "$MNT/root/collect.sh"
+echo not-in-the-report | sudo tee "$MNT/etc/hostname" >/dev/null
 sudo touch "$MNT/etc/cloud/cloud-init.disabled"
 sudo tee "$MNT/usr/local/bin/vintner-lifecycle-report.sh" >/dev/null <<'EOF'
 #!/bin/bash
 exec > /dev/ttyS0 2>&1
 echo "=== REPORT-BEGIN"
 echo "SERVICE: $(systemctl is-active vintner-loader-update.service)"
+echo "HOST: $(uname -n)"
 echo "LOADER: $(grep -o 'vintner.loader=.' /proc/cmdline || echo none)"
 echo "STATE: $(tr -d ' \n' < /var/lib/vintner/bios-loader-update.json 2>/dev/null || echo none)"
 if [ -e /root/menu ]; then vintner menu-timeout 1; fi
+if [ -e /root/collect ]; then
+	rm /root/collect
+	bash /root/collect.sh -o /root/report.txt a test
+fi
 sync
 echo "=== REPORT-END"
 systemctl poweroff --no-block
@@ -76,11 +83,16 @@ ACCEL=tcg
 [ -w /dev/kvm ] && ACCEL=kvm
 N=0
 HANG_SECONDS=20
-boot() { # [hang]: one start, until the machine switches itself off or resets, or is switched off because it hangs
+boot() { # [hang|uefi]: one start, until the machine switches itself off or resets, or is switched off because it hangs
 	N=$((N + 1))
 	LOG=$OUT/$N.txt
 	rm -f "$OUT/$N.log"
-	timeout 180 qemu-system-x86_64 -machine "q35,accel=$ACCEL" -m 2048 -smp 2 -nodefaults -display none -monitor none -no-reboot \
+	local uefi=()
+	if [ "${1:-}" = uefi ]; then
+		cp /usr/share/OVMF/OVMF_VARS_4M.fd "$OUT/vars.fd"
+		uefi=(-drive "if=pflash,format=raw,unit=0,file=/usr/share/OVMF/OVMF_CODE_4M.fd,readonly=on" -drive "if=pflash,format=raw,unit=1,file=$OUT/vars.fd")
+	fi
+	timeout 180 qemu-system-x86_64 -machine "q35,accel=$ACCEL" -m 2048 -smp 2 -nodefaults -display none -monitor none -no-reboot "${uefi[@]}" \
 		-serial "file:$OUT/$N.log" -chardev "file,id=dbg,path=$OUT/$N.dbg" -device isa-debugcon,iobase=0xe9,chardev=dbg \
 		-drive "file=$DISK,format=raw,if=virtio" &
 	local qemu=$!
@@ -125,6 +137,11 @@ prepare() { # [on] [menu] [same|bios-loader|bios-loader-hang] [stage-cut=<point>
 				;;
 		esac
 	done
+	root_umount
+}
+ask_for_report() {
+	root_mount
+	sudo touch "$MNT/root/collect"
 	root_umount
 }
 part() { dd if="$DISK" bs=512 skip="$1" count="$2" status=none | sha256sum | cut -c1-16; }
@@ -206,9 +223,26 @@ prepare menu
 boot
 r12() { tried && ! new_grub && came_through a && says "the new boot loader works and is in place" && [ "$(half_b)" = "$B" ] && [ "$(address)" = "$BIOS_BOOT_START" ]; }
 check 12-second-update "$(line)" r12
+ask_for_report
 boot
 r13() { came_through a && mtype -i "$DISK@@$BS_OFFSET" ::/grub/grubenv | grep -ax 'VINTNER_TIMEOUT=1' >/dev/null && ! tried && ! new_grub && says "the boot loader is up to date" && [ "$(boot_sector)" = "$S" ]; }
 check 13-starts-by-itself "$(line)" r13
+
+# The report for the test on a real PC (ci/hardware/collect.sh), made in that start.
+report() {
+	root_mount
+	sudo cat "$MNT/root/report.txt" > "$OUT/report.txt"
+	root_umount
+}
+has() { grep -qF -- "$1" "$OUT/report.txt" || { echo "the report lacks: $1"; return 1; }; }
+common() { # what a report holds whatever started the PC, and the host name, which it must not hold
+	has '"generation": 1' && has '"state": "GOOD"' && has './vintner/state/manifest-a' && has './EFI/vintner/vintner-os-1.efi' &&
+		has 'Bless the current vintner boot' && grep -qE '^ExecMainExitTimestampMonotonic=[1-9]' "$OUT/report.txt" && has '==================== end of: a test' &&
+		grep -aqx "HOST: not-in-the-report" "$LOG" && ! grep -qF not-in-the-report "$OUT/report.txt"
+}
+report
+r15() { common && has 'started by: BIOS (legacy)' && has 'vintner.loader=a' && has 'VINTNER_ORDER=1' && has "looks for the loader: $BIOS_BOOT_START"; }
+check 15-report-on-bios "$(grep -c '^--- ' "$OUT/report.txt") parts" r15
 
 # 5. A machine whose loader was installed before the support: core.img without the
 # line that names the half, and without the module that starts another loader.
@@ -235,6 +269,16 @@ prepare on bios-loader
 boot
 r14() { grep -aqx 'LOADER: none' "$LOG" && says "the boot loader of this machine was installed without support for updates and is left alone" && old_untouched && [ "$(half_b)" = "$B" ]; }
 check 14-installed-without-the-support "$(line)" r14
+
+# 6. Nothing of the BIOS loader is left. The way back in docs/real-pc-test.md: UEFI, which
+# this installation supports as well, still starts the same system.
+dd if=/dev/zero of="$DISK" bs=1 count=440 conv=notrunc status=none
+dd if=/dev/zero of="$DISK" bs=512 seek="$BIOS_BOOT_START" count="$BIOS_BOOT_SECTORS" conv=notrunc status=none
+ask_for_report
+boot uefi
+report
+r16() { common && grep -aqx 'LOADER: none' "$LOG" && has 'started by: UEFI, 64 bit' && has 'LoaderEntrySelected: vintner-os-1.conf' && [ "$(grep -c '^==================== end of: ' "$OUT/report.txt")" = 2 ]; }
+check 16-uefi-starts-it-without-the-bios-loader "$(grep -a '^LoaderInfo: ' "$OUT/report.txt"), generation 1 is good" r16
 
 rm -rf "$DISK" "$BASE_RAW" "$OUT"/p-*
 

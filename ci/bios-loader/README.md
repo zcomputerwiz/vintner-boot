@@ -22,5 +22,7 @@ The newer packages are the package under test with a GRUB and `grub.cfg` that sa
 | 12 | It is tried and put in place; the loader before it is unchanged |
 | 13 | It starts by itself, this time through the menu (`vintner menu-timeout 1`), which passes on the half as well |
 | 14 | A machine whose loader was installed before this support: left alone, although switched on |
+| 15 | The report for the test on a real PC (`ci/hardware/collect.sh`), made in row 13's start: every part is there, and the host name is not |
+| 16 | The boot code and the whole BIOS Boot Partition are erased: the same disk still starts through UEFI, and the report from there is right as well |
 
 Not covered: a real BIOS ([`docs/loader-update.md`](../../docs/loader-update.md#test-on-a-real-bios-pc)). SeaBIOS starts the new loader through the same calls, but only a real one shows its own faults.

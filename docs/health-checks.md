@@ -45,6 +45,18 @@ A check that never returns holds the boot until systemd's start timeout (90 s by
 
 Windows XP updates its last known good configuration after a successful logon, not when the system has merely started. A desktop product should do the same: its check passes once the logon screen is up, or once its first-boot setup screen is shown. It should not wait for a user to log in, because nobody may, and it should not pass before the display manager can show a screen, because then a broken desktop is blessed.
 
+## Slow machines and restarts
+
+vintner sets no time limit between the boot menu and the bless: `vintner-bless.service` waits for `boot-complete.target` as long as that takes. The limits on the way are the check's own, and these:
+
+- On UEFI the firmware resets a machine whose kernel does not take over within 5 minutes after the firmware started the boot loader (UEFI specification). Only loading the kernel and the initramfs counts.
+- Debian's initramfs waits about 30 seconds for the root disk to appear, and systemd 90 seconds for a disk named in `/etc/fstab`.
+- `vintner-update-boot.service` has 60 seconds. After that the update goes on, and that start costs a try.
+
+So a check with `TimeoutStartSec=` must allow for the first start after a large update on a slow disk, or better, look for progress instead of counting time.
+
+The boot loader takes the try before it loads the kernel. A start that ends before the bless costs it, whatever the reason: a power cut, or a restart by a person who did not wait for the check. Three in a row, and the next start takes the older image although nothing is broken. This is one more reason to pass as early as the check honestly can. `vintner status --json` says so afterwards (`fell_back`, [`status.md`](status.md)). A boot loader on trial is given up when its one start is not blessed ([`loader-update.md`](loader-update.md)).
+
 ## First-boot setup
 
 A product often holds its desktop back while a setup phase runs (account creation, a language choice). The checks that must pass in that phase are the ones the setup phase itself needs: the display manager is up and shows the setup screen, the input devices work, and the setup service started. Write the check so that it passes in setup mode and does not require the desktop's usual services. When setup ends and the real desktop starts, the same check, or a stricter one, applies from the next boot on. Do not make a check depend on an account that setup has not created yet: the image would never be blessed.
