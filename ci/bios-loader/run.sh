@@ -87,12 +87,15 @@ boot() { # [hang|uefi]: one start, until the machine switches itself off or rese
 	N=$((N + 1))
 	LOG=$OUT/$N.txt
 	rm -f "$OUT/$N.log"
-	local uefi=()
+	local uefi=() machine="q35,accel=$ACCEL"
 	if [ "${1:-}" = uefi ]; then
 		cp /usr/share/OVMF/OVMF_VARS_4M.fd "$OUT/vars.fd"
-		uefi=(-drive "if=pflash,format=raw,unit=0,file=/usr/share/OVMF/OVMF_CODE_4M.fd,readonly=on" -drive "if=pflash,format=raw,unit=1,file=$OUT/vars.fd")
+		# The firmware that knows Secure Boot, without keys: it is off.
+		machine=$machine,smm=on
+		uefi=(-global "driver=cfi.pflash01,property=secure,value=on"
+			-drive "if=pflash,format=raw,unit=0,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd,readonly=on" -drive "if=pflash,format=raw,unit=1,file=$OUT/vars.fd")
 	fi
-	timeout 180 qemu-system-x86_64 -machine "q35,accel=$ACCEL" -m 2048 -smp 2 -nodefaults -display none -monitor none -no-reboot "${uefi[@]}" \
+	timeout 180 qemu-system-x86_64 -machine "$machine" -m 2048 -smp 2 -nodefaults -display none -monitor none -no-reboot "${uefi[@]}" \
 		-serial "file:$OUT/$N.log" -chardev "file,id=dbg,path=$OUT/$N.dbg" -device isa-debugcon,iobase=0xe9,chardev=dbg \
 		-drive "file=$DISK,format=raw,if=virtio" &
 	local qemu=$!
@@ -231,6 +234,7 @@ check 13-starts-by-itself "$(line)" r13
 # The report for the test on a real PC (ci/hardware/collect.sh), made in that start.
 report() {
 	root_mount
+	# shellcheck disable=SC2024 # the report is to be ours
 	sudo cat "$MNT/root/report.txt" > "$OUT/report.txt"
 	root_umount
 }
@@ -277,7 +281,7 @@ dd if=/dev/zero of="$DISK" bs=512 seek="$BIOS_BOOT_START" count="$BIOS_BOOT_SECT
 ask_for_report
 boot uefi
 report
-r16() { common && grep -aqx 'LOADER: none' "$LOG" && has 'started by: UEFI, 64 bit' && has 'LoaderEntrySelected: vintner-os-1.conf' && [ "$(grep -c '^==================== end of: ' "$OUT/report.txt")" = 2 ]; }
+r16() { common && grep -aqx 'LOADER: none' "$LOG" && has 'started by: UEFI, 64 bit' && has 'Secure Boot: 0, setup mode: 1' && has 'LoaderEntrySelected: vintner-os-1.conf' && [ "$(grep -c '^==================== end of: ' "$OUT/report.txt")" = 2 ]; }
 check 16-uefi-starts-it-without-the-bios-loader "$(grep -a '^LoaderInfo: ' "$OUT/report.txt"), generation 1 is good" r16
 
 rm -rf "$DISK" "$BASE_RAW" "$OUT"/p-*

@@ -46,8 +46,11 @@ versions() {
 	uname -r
 	cat /proc/cmdline
 }
-byte() { od -An -tu1 -j4 -N1 "$VARS/$1" 2>/dev/null | tr -d ' \n'; }
-text() { tail -c +5 "$VARS/$1" 2>/dev/null | tr -d '\0'; }
+# efivarfs files cannot be read from the middle: from the start, through a pipe.
+# shellcheck disable=SC2002
+byte() { if [ -e "$VARS/$1" ]; then cat "$VARS/$1" | od -An -tu1 -j4 -N1 | tr -d ' \n'; else echo "not known to this firmware"; fi; }
+# shellcheck disable=SC2002
+text() { cat "$VARS/$1" 2>/dev/null | tail -c +5 | tr -d '\0'; }
 firmware() {
 	local v
 	if [ ! -d /sys/firmware/efi ]; then
@@ -96,12 +99,14 @@ boot_storage() {
 	local u
 	u=$(sed -n 's/.*vintner\.bootstorage=PARTUUID=\([^ ]*\).*/\1/p' /proc/cmdline)
 	[ -n "$u" ] || { echo "the command line names no boot storage"; return 1; }
+	# shellcheck disable=SC2016
 	unshare -m bash -c 'tree "$1"' sh "$(realpath "/dev/disk/by-partuuid/${u,,}")"
 }
 esp() {
 	local d
 	for d in $(lsblk -nro PATH,PARTTYPE | awk 'tolower($2) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1}'); do
 		echo "$d"
+		# shellcheck disable=SC2016
 		unshare -m bash -c 'tree "$1"' sh "$d"
 	done
 }
