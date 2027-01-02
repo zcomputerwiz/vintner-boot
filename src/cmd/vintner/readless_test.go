@@ -267,7 +267,7 @@ func TestShutdownReadsNoImage(t *testing.T) {
 		var out, errb bytes.Buffer
 		return bytesRead(t, func() {
 			args = append([]string{"stage", "--at-shutdown", "--boot-storage", bs, "--efivars", ev, "--payload-dir", pay}, args...)
-			if rc := cmd(args, &out, &errb); rc != 0 || !strings.Contains(out.String(), want) {
+			if rc := cmd(args, &out, &errb); rc != 0 || !strings.HasPrefix(out.String(), "<7>") || !strings.Contains(out.String(), want) {
 				t.Errorf("exit %d, %q %q", rc, out.String(), errb.String())
 			}
 		})

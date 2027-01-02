@@ -30,7 +30,7 @@ func TestBIOSLoaderUpdateIsOffByDefault(t *testing.T) {
 		t.Errorf("off: %d %q", rc, out)
 	}
 	os.WriteFile(biosEnableFile, nil, 0o644)
-	if rc, out, _ := run("old", "--at-shutdown"); rc != 0 || !strings.Contains(out, "left alone") {
+	if rc, out, _ := run("old", "--at-shutdown"); rc != 0 || !strings.HasPrefix(out, "<7>") || !strings.Contains(out, "left alone") {
 		t.Errorf("an old loader: %d %q", rc, out)
 	}
 	if rc, _, _ := run("cmdline", "--at-shutdown"); rc != 1 {

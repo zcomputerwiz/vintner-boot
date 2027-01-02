@@ -141,13 +141,13 @@ func runLoaderUpdate(args []string, stdout, stderr io.Writer) int {
 		}()
 		o.ESPDir = bootstorage.ESPMountPoint
 	}
-	var msg string
+	var msg, took string
 	switch sub {
 	case "stage":
 		step, end := updateProgress("loader", loaderupdate.Steps)
 		o.Progress = step
 		msg, _, err = loaderupdate.Stage(context.Background(), o)
-		msg += end()
+		took = end()
 	case "confirm":
 		msg, err = loaderupdate.Confirm(o)
 	case "status":
@@ -168,7 +168,7 @@ func runLoaderUpdate(args []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	if msg != "" {
-		fmt.Fprintf(stdout, "vintner loader-update: %s\n", msg)
+		fmt.Fprintf(stdout, "%svintner loader-update: %s%s\n", shutdownLine(atShutdown != nil && *atShutdown, took), msg, took)
 	}
 	return 0
 }

@@ -13,6 +13,21 @@ import (
 // updateRoot is where /run, /sys and /etc are looked up. Tests replace it.
 var updateRoot = "/"
 
+// journalOnly begins a line that the two services write at shutdown and nobody has to
+// see: it gives the line the level "debug" (sd-daemon(3)), which journald keeps in the
+// journal and does not pass on to the console.
+const journalOnly = "<7>"
+
+// shutdownLine is the prefix of a line: journalOnly at shutdown, unless the update took
+// steps (took is what updateProgress's end returned). Without work the line would
+// stand on the screen for a moment at every shutdown.
+func shutdownLine(atShutdown bool, took string) string {
+	if atShutdown && took == "" {
+		return journalOnly
+	}
+	return ""
+}
+
 // notAtThisShutdown says, for a --at-shutdown call, that nothing is to be done:
 // the system is not stopping, or this is a bad moment, which it prints.
 func notAtThisShutdown(command string, stdout io.Writer) bool {
@@ -21,7 +36,7 @@ func notAtThisShutdown(command string, stdout io.Writer) bool {
 	}
 	why := shutdownupdate.NotNow(updateRoot)
 	if why != "" {
-		fmt.Fprintf(stdout, "vintner %s: not now: %s\n", command, why)
+		fmt.Fprintf(stdout, journalOnly+"vintner %s: not now: %s\n", command, why)
 	}
 	return why != ""
 }

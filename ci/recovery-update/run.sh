@@ -80,6 +80,9 @@ sudo cp "$(compgen -G "${VINTNER_DEBS:-ci/out/vintner-debs}/vintner-core_*.deb" 
 sudo cp -r "$OUT/platform/usr/lib/vintner/payloads" "$P"
 sudo cp "$OUT/vintner-testpoints" "$MNT/usr/local/sbin/vintner-testpoints"
 sudo touch "$MNT/etc/cloud/cloud-init.disabled"
+# The rows read on the console what the services say, also the lines meant for the journal only.
+sudo mkdir -p "$MNT/etc/systemd/journald.conf.d"
+printf '[Journal]\nMaxLevelConsole=debug\n' | sudo tee "$MNT/etc/systemd/journald.conf.d/console.conf" >/dev/null
 # The report of vintner-base.sh switches the machine off without stopping units.
 sudo tee "$MNT/usr/local/bin/vintner-lifecycle-report.sh" >/dev/null <<'EOF'
 #!/bin/bash
@@ -96,6 +99,9 @@ echo "STATUS-READ: $((($(sectors) - before) / 2048))"
 sleep 0.2 # until the serial port has it all
 echo "$level" > /proc/sys/kernel/printk
 echo "SB: $(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | tr -d ' ')"
+if [ ! -e /etc/systemd/journald.conf.d/console.conf ]; then # what the last shutdown wrote to the journal
+	journalctl -b -1 -u vintner-recovery-update.service -o cat --no-pager | sed -n 's/^vintner recovery-update: /JOURNAL: /p'
+fi
 if [ -e /root/ask ]; then
 	rm /root/ask
 	/usr/sbin/vintner next-boot recovery
@@ -154,12 +160,13 @@ boot() { # one start of the machine, until it switches itself off or resets
 		-drive "file=$DISK,format=raw,if=virtio" || true
 	tr -d '\r' < "$OUT/$N.log" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' > "$LOG"
 }
-prepare() { # [ask] [cut]: what the next start of the system does
+prepare() { # [ask] [cut] ...: what the next start of the system does
 	local d=$MNT/etc/systemd/system/vintner-recovery-update.service.d w
 	root_mount
 	sudo rm -rf "$d" "$MNT/root/low" "$MNT/root/watch" "$MNT/root/upgrade"
 	for w; do
 		case $w in
+			quiet) sudo rm "$MNT/etc/systemd/journald.conf.d/console.conf" ;; # as on a real machine
 			ask | low | watch | upgrade) sudo touch "$MNT/root/$w" ;;
 			cut)
 				sudo mkdir -p "$d"
@@ -280,16 +287,17 @@ B_BEFORE=$(slot_sum b)
 mcopy -o -i "$BS" "$OUT/flip" "$FILE"
 rm "$OUT/flip"
 B_DAMAGED=$(slot_sum b)
-prepare
+prepare quiet
 boot
-r13() { os_booted && [ "$B_DAMAGED" != "$B_BEFORE" ] && says "the recovery images are up to date" && [ "$(slot_sum b)" = "$B_DAMAGED" ]; }
-check 13-usual-shutdown-reads-no-image "$(line)" r13
+r13() { os_booted && [ "$B_DAMAGED" != "$B_BEFORE" ] && ! grep -aqE "vintner (recovery|loader)-update: " "$LOG" && [ "$(slot_sum b)" = "$B_DAMAGED" ]; }
+check 13-usual-shutdown-reads-no-image "on the console: $(line)" r13
 root_mount
 CHECKED=$(sudo cat "$MNT/var/lib/vintner/recovery-checked")
 echo 2020-01-01T00:00:00Z | sudo tee "$MNT/var/lib/vintner/recovery-checked" >/dev/null
 root_umount
 boot
 r14() { os_booted && [ -n "$CHECKED" ] && says "recovery image b was damaged and is written again ($V2)"; }
+check 13a-the-journal-has-it "$(grep -a "^JOURNAL: " "$LOG" | tail -n 1)" grep -aqx "JOURNAL: the recovery images are up to date" "$LOG"
 check 14-weekly-check-repairs "$(line); the check before was at $CHECKED" r14
 
 rm -f "$DISK" "$BASE_RAW"
