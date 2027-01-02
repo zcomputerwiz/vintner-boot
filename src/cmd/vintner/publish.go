@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/zcomputerwiz/vintner-boot/src/internal/dkms"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/publish"
 )
 
@@ -68,11 +69,17 @@ func cmdPublish(args []string) {
 		Stderr:            os.Stderr,
 	}
 
-	_, err := publish.Publish(context.Background(), opts)
+	res, err := publish.Publish(context.Background(), opts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "vintner publish: %v\n", err)
 		osExit(1)
 		return
+	}
+	// Said where somebody sees it: in the output of the update that brought the kernel.
+	if !res.Unchanged {
+		for _, d := range dkms.MissingFor(*rootDir, *kernelABI) {
+			fmt.Fprintf(os.Stderr, "vintner: warning: %s. Unless this update still builds it, the next start is without it.\n", d.Detail)
+		}
 	}
 }
 

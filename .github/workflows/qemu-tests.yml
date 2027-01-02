@@ -107,6 +107,9 @@ jobs:
           - name: update-boot-bios
             run: recovery/build.sh && ci/update-boot/run.sh bios
             out: ci/out/update-boot/bios
+          - name: drivers-uefi
+            run: recovery/build.sh && ci/drivers/run.sh uefi
+            out: ci/out/drivers/uefi
           - name: root-luks
             run: ci/root-storage/run.sh luks
             out: ci/out/root-storage-luks
@@ -144,13 +147,13 @@ jobs:
             debootstrap debian-archive-keyring dosfstools cryptsetup lvm2 mdadm swtpm
 
       - name: Set up Go
-        if: matrix.name == 'uefi-bless' || matrix.name == 'bios-loader' || matrix.name == 'recovery-update-uefi' || matrix.name == 'recovery-update-bios' || matrix.name == 'update-boot-uefi' || matrix.name == 'update-boot-bios' || matrix.name == 'shared-esp' || matrix.name == 'bios-bless' || matrix.name == 'lifecycle-uefi' || matrix.name == 'lifecycle-bios' || matrix.name == 'fallback-uefi' || matrix.name == 'fallback-uefi-profiles' || matrix.name == 'fallback-bios' || matrix.name == 'publish-uefi' || matrix.name == 'publish-bios' || matrix.name == 'candidate-uefi' || matrix.name == 'candidate-uefi-profiles' || matrix.name == 'candidate-bios' || matrix.name == 'interrupt-uefi' || matrix.name == 'interrupt-bios' || matrix.name == 'profiles-uefi' || matrix.name == 'profiles-interrupt-uefi' || matrix.name == 'graphics-uefi' || matrix.name == 'graphics-bios' || matrix.name == 'secure-boot-uefi' || matrix.name == 'secure-boot-uefi-profiles' || matrix.name == 'secure-boot-b'
+        if: matrix.name == 'uefi-bless' || matrix.name == 'bios-loader' || matrix.name == 'recovery-update-uefi' || matrix.name == 'recovery-update-bios' || matrix.name == 'update-boot-uefi' || matrix.name == 'update-boot-bios' || matrix.name == 'drivers-uefi' || matrix.name == 'shared-esp' || matrix.name == 'bios-bless' || matrix.name == 'lifecycle-uefi' || matrix.name == 'lifecycle-bios' || matrix.name == 'fallback-uefi' || matrix.name == 'fallback-uefi-profiles' || matrix.name == 'fallback-bios' || matrix.name == 'publish-uefi' || matrix.name == 'publish-bios' || matrix.name == 'candidate-uefi' || matrix.name == 'candidate-uefi-profiles' || matrix.name == 'candidate-bios' || matrix.name == 'interrupt-uefi' || matrix.name == 'interrupt-bios' || matrix.name == 'profiles-uefi' || matrix.name == 'profiles-interrupt-uefi' || matrix.name == 'graphics-uefi' || matrix.name == 'graphics-bios' || matrix.name == 'secure-boot-uefi' || matrix.name == 'secure-boot-uefi-profiles' || matrix.name == 'secure-boot-b'
         uses: actions/setup-go@v7
         with:
           go-version-file: src/go.mod
 
       - name: Cache Debian image
-        if: matrix.name == 'uefi-bless' || matrix.name == 'bios-bless' || matrix.name == 'lifecycle-uefi' || matrix.name == 'lifecycle-bios' || matrix.name == 'fallback-uefi' || matrix.name == 'fallback-uefi-profiles' || matrix.name == 'fallback-bios' || matrix.name == 'publish-uefi' || matrix.name == 'publish-bios' || matrix.name == 'candidate-uefi' || matrix.name == 'candidate-uefi-profiles' || matrix.name == 'candidate-bios' || matrix.name == 'interrupt-uefi' || matrix.name == 'interrupt-bios' || matrix.name == 'profiles-uefi' || matrix.name == 'profiles-interrupt-uefi' || matrix.name == 'graphics-uefi' || matrix.name == 'graphics-bios' || matrix.name == 'secure-boot-uefi' || matrix.name == 'secure-boot-uefi-profiles' || matrix.name == 'secure-boot-b' || matrix.name == 'shared-esp'
+        if: matrix.name == 'uefi-bless' || matrix.name == 'bios-bless' || matrix.name == 'lifecycle-uefi' || matrix.name == 'lifecycle-bios' || matrix.name == 'fallback-uefi' || matrix.name == 'fallback-uefi-profiles' || matrix.name == 'fallback-bios' || matrix.name == 'publish-uefi' || matrix.name == 'publish-bios' || matrix.name == 'candidate-uefi' || matrix.name == 'candidate-uefi-profiles' || matrix.name == 'candidate-bios' || matrix.name == 'interrupt-uefi' || matrix.name == 'interrupt-bios' || matrix.name == 'profiles-uefi' || matrix.name == 'profiles-interrupt-uefi' || matrix.name == 'graphics-uefi' || matrix.name == 'graphics-bios' || matrix.name == 'secure-boot-uefi' || matrix.name == 'secure-boot-uefi-profiles' || matrix.name == 'secure-boot-b' || matrix.name == 'drivers-uefi' || matrix.name == 'shared-esp'
         uses: actions/cache@v6
         with:
           path: ci/out/cache/debian-13-genericcloud-amd64-20261001-2618.qcow2

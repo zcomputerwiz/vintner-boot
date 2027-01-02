@@ -45,6 +45,20 @@ A check that never returns holds the boot until systemd's start timeout (90 s by
 
 Windows XP updates its last known good configuration after a successful logon, not when the system has merely started. A desktop product should do the same: its check passes once the logon screen is up, or once its first-boot setup screen is shown. It should not wait for a user to log in, because nobody may, and it should not pass before the display manager can show a screen, because then a broken desktop is blessed.
 
+## Drivers that are missing
+
+After a kernel update a driver that DKMS builds, such as NVIDIA's, can be missing. vintner says so and still counts the start as good, because most machines work without it: the display falls back to a simpler driver. `vintner status --json` has the list (`drivers.missing`, [`status.md`](status.md)), and the best moment for a product to show it is before the restart.
+
+A product that cannot do without one driver makes that a check of its own, for that driver only:
+
+```ini
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c '! vintner status --json | jq -e ".drivers.missing[] | select(.running and .name == \"mydriver\")" >/dev/null'
+```
+
+The image then spends its tries, and the machine goes back to an older kernel that has the driver. Think before you do this: a machine with no older good image ends in recovery, and one that goes back stays on the old kernel, without its security updates, until the driver builds.
+
 ## Slow machines and restarts
 
 vintner sets no time limit between the boot menu and the bless: `vintner-bless.service` waits for `boot-complete.target` as long as that takes. The limits on the way are the check's own, and these:
