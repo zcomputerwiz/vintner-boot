@@ -6,8 +6,11 @@ This document catalogs every image asset included in the `vintner-bgrt` Plymouth
 
 The `two-step` module (`plugins/splash/two-step/plugin.c` in Plymouth 24.004.60, pinned in `third_party/pins.tsv` at commit `d6e6366d` / Debian `24.004.60-5`) loads theme assets as follows:
 
-1. **Progress Animation:**
-   The `two-step` plugin loads `animation-%04d.png` (or `animation-*.png`, 36 frames) sequentially using `ply_image_new` when animating boot and shutdown transitions. The `throbber-*.png` files (legacy pulsing throbber) are only referenced by the `throbgress` plugin or obsolete themes; `two-step` does not load or reference them. Therefore, `throbber-*.png` (30 files) was removed, while `animation-0001.png` through `animation-0036.png` are loaded and retained.
+1. **Spinner:**
+   The plugin knows three sets of pictures, by the beginning of their names (`plugin.c`, `view_new` and `view_load_end_animation`):
+   - `throbber-*.png`: the spinner that moves for as long as the start takes. **This theme uses it.** When there is none, Plymouth says "optional throbber was not loaded" in its debug log only, and the screen shows no movement.
+   - `animation-*.png`: the end animation, played once when the start is finished. The theme has `UseEndAnimation=false`, so they would never be loaded, and it does not ship them.
+   - `progress-*.png`: pictures that follow the progress of the start. Not shipped.
 
 2. **Dialog and Keyboard Indicators:**
    Passphrase and decryption entry prompts load `entry.png`, `lock.png`, `bullet.png`, and `capslock.png`. The keyboard layout indicator (`ply_keyboard_layout_indicator_new`) loads `keyboard.png` and `keymap-render.png` (the layout glyph strip used to render keys).
@@ -21,7 +24,7 @@ The `two-step` module (`plugins/splash/two-step/plugin.c` in Plymouth 24.004.60,
 |---|---|---|---|---|
 | `bgrt-fallback.png` | 256x256 | 1 | `00f5fbcb28949622ce2904a4f6b3c65144b2f3f30eacc2534fa851d104a0b825` (validated by `graphics/plymouth-theme/generate-assets.py`) | GPL-2.0-or-later |
 | `watermark.png` | 160x24 | 1 | `0707a87d42b94d01e9e3b568b591242d552420bcbe8511d643b449d70d98c27b` (validated by `graphics/plymouth-theme/generate-assets.py`) | GPL-2.0-or-later |
-| `animation-0001.png` ... `animation-0036.png` | 32x32 | 36 | Debian package `plymouth-themes` 24.004.60-5 (`usr/share/plymouth/themes/spinner/animation-*.png`) | GPL-2.0-or-later |
+| `throbber-0001.png` ... `throbber-0030.png` | 32x32 | 30 | Debian package `plymouth-themes` 24.004.60-5 (`usr/share/plymouth/themes/spinner/throbber-*.png`) | GPL-2.0-or-later |
 | `entry.png` | 305x34 | 1 | Debian package `plymouth-themes` 24.004.60-5 (`usr/share/plymouth/themes/spinner/entry.png`) | GPL-2.0-or-later |
 | `lock.png` | 35x34 | 1 | Debian package `plymouth-themes` 24.004.60-5 (`usr/share/plymouth/themes/spinner/lock.png`) | GPL-2.0-or-later |
 | `bullet.png` | 10x10 | 1 | Debian package `plymouth-themes` 24.004.60-5 (`usr/share/plymouth/themes/spinner/bullet.png`) | GPL-2.0-or-later |
@@ -30,6 +33,6 @@ The `two-step` module (`plugins/splash/two-step/plugin.c` in Plymouth 24.004.60,
 | `keymap-render.png` | 25881x50 | 1 | Debian package `plymouth-themes` 24.004.60-5 (`usr/share/plymouth/themes/spinner/keymap-render.png`) | GPL-2.0-or-later |
 
 > [!NOTE] Package Distribution Check
-> Inspection of Debian `24.004.60-5` package payloads confirms that the base package `plymouth` contains only the core daemon, plugins, and the minimal BGRT theme definition (`/usr/share/plymouth/themes/bgrt/bgrt.plymouth`). All graphical spinner frames (`animation-*.png`) and dialog assets reside in the `plymouth-themes` binary package (`/usr/share/plymouth/themes/spinner/`). Both packages build from the same source package `plymouth` under GPL-2.0-or-later.
+> Inspection of Debian `24.004.60-5` package payloads confirms that the base package `plymouth` contains only the core daemon, plugins, and the minimal BGRT theme definition (`/usr/share/plymouth/themes/bgrt/bgrt.plymouth`). All graphical spinner frames (`throbber-*.png`) and dialog assets reside in the `plymouth-themes` binary package (`/usr/share/plymouth/themes/spinner/`). Both packages build from the same source package `plymouth` under GPL-2.0-or-later.
 
-Total retained PNG files: 44. All assets are licensed under GPL-2.0-or-later, fully compatible with the project license and `third_party/pins.tsv`.
+Total retained PNG files: 38. All assets are licensed under GPL-2.0-or-later, fully compatible with the project license and `third_party/pins.tsv`.

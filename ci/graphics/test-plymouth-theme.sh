@@ -143,6 +143,11 @@ for filename, expected_dim in sorted(EXPECTED_ASSETS.items()):
     except Exception as e:
         s2_errors.append(f"{filename}: {e}")
 
+# two-step takes the moving spinner from throbber-*.png; animation-*.png is only its end
+# animation, which the theme switches off.
+if not any(f.startswith("throbber-") for f in EXPECTED_ASSETS):
+    s2_errors.append("no throbber-*.png: the theme has no spinner")
+
 if s2_errors:
     check_fail("S2", "Theme image validity and dimensions", f"{len(s2_errors)} errors: {'; '.join(s2_errors[:3])}")
 else:

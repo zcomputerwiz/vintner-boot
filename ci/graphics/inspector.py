@@ -207,8 +207,12 @@ def qmp_command(sock, cmd):
                 pass
     return {}
 
-def capture_screendump(qmp_sock_path, out_ppm_path, timeout_secs=60, ready_log=None):
-    """Connects to QEMU QMP socket and captures non-blank screendump."""
+def capture_screendump(qmp_sock_path, out_ppm_path, timeout_secs=60, ready_log=None, frames=0):
+    """Connects to QEMU QMP socket and captures non-blank screendump.
+
+    Then takes `frames` more, 0.3 s apart, as <out_ppm_path>.frame<n>: the spinner is a
+    moving picture, and one dump cannot show that it moves (G10).
+    """
     start_time = time.time()
     sock = None
 
@@ -279,6 +283,11 @@ def capture_screendump(qmp_sock_path, out_ppm_path, timeout_secs=60, ready_log=N
                 print(f"Warning reading PPM: {e}", file=sys.stderr)
         time.sleep(1.0)
 
+    if captured:
+        for n in range(1, frames + 1):
+            time.sleep(0.3)
+            qmp_command(sock, {"execute": "screendump", "arguments": {"filename": f"{out_ppm_path}.frame{n}"}})
+
     try:
         sock.close()
     except Exception:
@@ -340,6 +349,17 @@ def compare_logo_area(ppm_path, ref_rgba, ref_w=256, ref_h=256):
 
     mad = total_abs_diff / total_channels
     return mad, (x0, y0, ref_w, ref_h), non_black_logo
+
+def read_spinner(ppm_path, size=32):
+    """
+    Returns the pixels where two-step draws the spinner (HorizontalAlignment=.5,
+    VerticalAlignment=.7: its centre) and how many of them are not black.
+    """
+    screen_w, screen_h, data = parse_ppm(ppm_path)
+    x0 = int(0.5 * screen_w - size / 2.0)
+    y0 = int(0.7 * screen_h - size / 2.0)
+    box = b"".join(data[(y * screen_w + x0) * 3:(y * screen_w + x0 + size) * 3] for y in range(y0, y0 + size))
+    return box, sum(1 for i in range(0, len(box), 3) if any(box[i:i + 3]))
 
 def clean_ansi(text):
     return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text).replace("\r", "")
@@ -672,6 +692,14 @@ def cmd_evaluate(args):
             else:
                 rows.append(("G7", fw, "FAIL", f"fallback logo active MAD={active_mad:.2f} exceeds threshold {THRESHOLD:.2f} (control red MAD={ctrl_red_mad:.2f} + {MARGIN:.2f})"))
 
+    # --- G10: the spinner is drawn and moves ----------------------------------
+    frame_files = sorted(out_dir.glob("screendump-active.ppm.frame*"))
+    spinner = [read_spinner(f) for f in frame_files]
+    drawn = sum(1 for _, lit in spinner if lit > 0)
+    different = len({box for box, _ in spinner})
+    evidence = f"{len(spinner)} dumps 0.3 s apart: spinner drawn in {drawn}, {different} different pictures"
+    rows.append(("G10", fw, "PASS" if len(spinner) >= 3 and drawn == len(spinner) and different >= 3 else "FAIL", evidence))
+
     # --- G8 (BIOS only): Framebuffer ------------------------------------------
     if fw == "bios":
         fb_name = gfx_evidence.get("FB_NAME", "none")
@@ -718,9 +746,9 @@ def cmd_check_results(args):
         sys.exit(f"check-results FAIL: {results_file} not found")
 
     if fw == "uefi":
-        expected_ids = ["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G7-control", "G9"]
+        expected_ids = ["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G7-control", "G9", "G10"]
     else:
-        expected_ids = ["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G7-control", "G8"]
+        expected_ids = ["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G7-control", "G8", "G10"]
 
     actual = {}
     duplicates = []
@@ -776,6 +804,7 @@ def main():
     p_dump.add_argument("--out-ppm", required=True)
     p_dump.add_argument("--timeout", type=int, default=60)
     p_dump.add_argument("--ready-log", default=None)
+    p_dump.add_argument("--frames", type=int, default=0)
 
     p_red = sub.add_parser("create-red-png")
     p_red.add_argument("--out-png", required=True)
@@ -794,7 +823,7 @@ def main():
 
     args = parser.parse_args()
     if args.cmd == "capture-dump":
-        ok = capture_screendump(args.qmp_socket, args.out_ppm, args.timeout, args.ready_log)
+        ok = capture_screendump(args.qmp_socket, args.out_ppm, args.timeout, args.ready_log, args.frames)
         sys.exit(0 if ok else 1)
     elif args.cmd == "create-red-png":
         create_solid_red_png(args.out_png)
