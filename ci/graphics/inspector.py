@@ -384,21 +384,18 @@ STEP_BEFORE, STEP_AFTER = 0.5, 0.6
 def shape_record(in_path, out_path):
     """
     Plymouth's record of a start has a line "<part of the whole time>:<step>" for each step.
-    The test service sleeps for almost the whole start, so nearly all steps are before 0.2
-    or after 0.8. This moves them: what comes before the sleep fills the first half, what
-    comes after it begins at 0.6. A bar that follows the steps then waits near the middle.
+    The test service sleeps for almost the whole start, after all of them. Here they fill the
+    first half, and one more step, which never comes, follows at 0.6. A bar that follows the
+    steps then waits near the middle.
     """
     lines = [l.split(":", 1) for l in Path(in_path).read_text().splitlines() if ":" in l]
     steps = [(float(t), name) for t, name in lines]
-    gap, at = max((b[0] - a[0], i) for i, (a, b) in enumerate(zip(steps, steps[1:])))
-    before, after = steps[:at + 1], steps[at + 1:]
-    print(f"record: {len(steps)} steps, {len(before)} before a pause of {gap:.2f} at {before[-1][0]:.2f}")
-    if gap < 0.3:
-        sys.exit("shape-record FAIL: the record has no long pause")
-    low, high = before[-1][0], after[0][0]
-    out = [(t / low * STEP_BEFORE, n) for t, n in before]
-    out += [(STEP_AFTER + (t - high) / max(1 - high, 0.001) * (0.99 - STEP_AFTER), n) for t, n in after]
-    Path(out_path).write_text("".join(f"{t:.3f}:{n}\n" for t, n in out))
+    if len(steps) < 20 or steps[-1][0] > 0.3:
+        sys.exit(f"shape-record FAIL: {len(steps)} steps, want 20 or more, all in the first part of the start")
+    last = steps[-1][0]
+    print(f"record: {len(steps)} steps, the last at {last:.2f}")
+    out = [(t / last * STEP_BEFORE, name) for t, name in steps] + [(STEP_AFTER, "vintner-test-never.service")]
+    Path(out_path).write_text("".join(f"{t:.3f}:{name}\n" for t, name in out))
 
 def clean_ansi(text):
     return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text).replace("\r", "")
@@ -742,13 +739,13 @@ def cmd_evaluate(args):
 
     # --- G11: the bar follows the steps of the start --------------------------
     # The control start has a record in which everything up to its long wait is the first
-    # half (shape_record). A bar that only counted the seconds would be near 10% at first
-    # and go on to 80% and more.
+    # half (shape_record). A bar that only counted the seconds would be below 30% at the
+    # second dump and go on to 80% and more.
     first = [read_bar(f) for f in frame_files]
     waiting = [read_bar(f) for f in sorted(out_dir.glob("screendump-control.ppm.frame*"))]
     shown = lambda bars: " ".join("none" if b is None else f"{b * 100:.0f}%" for b in bars)
     good = (len(first) >= 3 and None not in first and len(waiting) >= 6 and None not in waiting
-            and waiting == sorted(waiting) and waiting[0] >= 0.35 and waiting[-1] <= 0.85)
+            and waiting == sorted(waiting) and waiting[1] >= 0.5 and waiting[-1] <= 0.85)
     rows.append(("G11", fw, "PASS" if good else "FAIL",
                  f"no record yet, in the first seconds: {shown(first)}; with a record, waiting at a step between "
                  f"{STEP_BEFORE * 100:.0f}% and {STEP_AFTER * 100:.0f}%, every 5 s: {shown(waiting)}"))
