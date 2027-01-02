@@ -7,7 +7,7 @@ This directory implements the test harness, asset validation, and full QEMU gues
 1. **Static Theme & Asset Verification (`ci/graphics/test-plymouth-theme.sh`):**
    Run under the `graphics-theme` workflow job in `.github/workflows/lint.yml`.
    - **S1:** Parses `vintner-bgrt.plymouth` using Python's `configparser`, validating `ModuleName=two-step`, `ImageDir=/usr/share/plymouth/themes/vintner-bgrt`, and `UseFirmwareBackground=true`.
-   - **S2:** Unpacks PNG binary IHDR chunk headers via Python `struct.unpack`, confirming the PNG signature and exact whole `WxH` pixel dimensions, bit depth (8-bit), and colour type (6, RGBA) for all 44 loaded theme assets against the specification table.
+   - **S2:** Unpacks PNG binary IHDR chunk headers via Python `struct.unpack`, confirming the PNG signature and exact whole `WxH` pixel dimensions, bit depth (8-bit), and colour type (6, RGBA) for all 38 loaded theme assets against the specification table.
    - **S3:** Asserts that zero unlisted PNG files exist in `graphics/plymouth-theme/`.
    - **S4:** Executes `grub-script-check` on `firmware/bios/grub.cfg`, validating syntax and asserting video driver loading (`insmod all_video`) and graphics mode initialization (`set gfxmode=auto`) prior to `linux`.
    - **S5:** Validates `debian/vintner-core.install`: theme assets and the Plymouth initramfs hook are mapped, `plymouthd.conf` is not shipped (Debian's `plymouth` owns it), and all referenced source paths exist.
@@ -34,6 +34,7 @@ This directory implements the test harness, asset validation, and full QEMU gues
    - Guest test service `vintner-test-splash.service` orders before `plymouth-quit.service`, emits `<3>vintner-test-error` and `<4>vintner-test-warning` to `/dev/kmsg` (no direct write to `/dev/ttyS0`), reports environment status between `VINTNER-GFX-BEGIN` and `VINTNER-GFX-END` to `/dev/ttyS0`, and sleeps 30 seconds to allow host observation.
    - Host inspector polls QMP `screendump` once per second for up to 20 seconds, saving non-blank screendumps (`screendump-active.ppm`).
    - Evaluates G6 (framebuffer resolution match and logo area non-blank) and G7 (golden ratio 38.2% height fallback logo placement compared with alpha-blended `bgrt-fallback.png` over black; mean absolute difference per channel <= threshold derived from control run).
+   - Takes five more screendumps, 0.3 s apart, for G10: the spinner is drawn in each of them, and at least three show different pictures. Until 2027-01-02 no check looked at the spinner, and the theme had none: it shipped `animation-*.png`, which `two-step` uses for the end animation only. It was noticed on the first real PC.
    - Control run preps generation 3 (`os-3`) with `bgrt-fallback.png` replaced with a 256x256 solid red image; asserts that the control dump matches solid red over black (MAD <= 5.0) and that its difference from the green reference exceeds the derived threshold (`ctrl_red_mad + 5.0`).
 
 ## Theme Asset Dimensions Table
@@ -42,7 +43,7 @@ This directory implements the test harness, asset validation, and full QEMU gues
 |---|---|---|---|
 | `bgrt-fallback.png` | 256x256 | 1 | Fallback boot logo when ACPI BGRT is unavailable |
 | `watermark.png` | 160x24 | 1 | Bottom center branding watermark |
-| `animation-0001.png` ... `animation-0036.png` | 32x32 | 36 | Spinner progress animation sequence |
+| `throbber-0001.png` ... `throbber-0030.png` | 32x32 | 30 | Moving spinner beneath the logo |
 | `entry.png` | 305x34 | 1 | Decryption passphrase input box |
 | `lock.png` | 35x34 | 1 | Encryption lock symbol |
 | `bullet.png` | 10x10 | 1 | Password mask bullet character |
@@ -50,7 +51,7 @@ This directory implements the test harness, asset validation, and full QEMU gues
 | `keyboard.png` | 36x36 | 1 | Keyboard layout indicator icon |
 | `keymap-render.png` | 25881x50 | 1 | Keyboard layout character glyph atlas |
 
-Total active PNG assets: 44. See [ASSETS.md](../../graphics/plymouth-theme/ASSETS.md) for licensing and upstream package provenance.
+Total active PNG assets: 38. See [ASSETS.md](../../graphics/plymouth-theme/ASSETS.md) for licensing and upstream package provenance.
 
 ## Results: UEFI (`graphics-uefi`)
 

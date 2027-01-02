@@ -289,6 +289,7 @@ python3 ci/graphics/inspector.py capture-dump \
 	--qmp-socket "$QMP_SOCK" \
 	--out-ppm "$OUT/screendump-active.ppm" \
 	--ready-log "$OUT/splash-boot.log" \
+	--frames 5 \
 	--timeout 60 &
 DUMP_PID=$!
 
@@ -347,7 +348,7 @@ if [ "$FIRMWARE" = "uefi" ]; then
 fi
 
 # --- 7. Evaluation and Gate Verification -------------------------------------
-echo "=== Step 7: Evaluating checks G0 to G9 ($FIRMWARE) ==="
+echo "=== Step 7: Evaluating checks G0 to G10 ($FIRMWARE) ==="
 python3 ci/graphics/inspector.py evaluate \
 	--firmware "$FIRMWARE" \
 	--out-dir "$OUT" \

@@ -20,7 +20,7 @@ Target installation path on Debian systems: `/usr/share/plymouth/themes/vintner-
 | `vintner-bgrt.plymouth` | Theme definition file (two-step plugin configuration) |
 | `bgrt-fallback.png` | Fallback boot logo (256x256 RGBA) when ACPI BGRT is unavailable |
 | `watermark.png` | Subtle branding watermark displayed at bottom center |
-| `animation-*.png` | Spinner animation sequence (frames 0001 to 0036) |
+| `throbber-*.png` | The moving spinner (frames 0001 to 0030, one turn takes 2 seconds) |
 | `entry.png` | Password input box background |
 | `lock.png` | Encryption lock symbol for password prompts |
 | `bullet.png` | Password character mask bullet |
@@ -39,7 +39,8 @@ The package does not ship `/etc/plymouth/plymouthd.conf`: Debian's `plymouth` ow
 To rebuild the initramfs after package installation:
 
 ```sh
-# Update initramfs so theme and DRM drivers are included in early userspace
+# Update initramfs so theme and DRM drivers are included in early userspace.
+# An upgrade of vintner-core does not do this: a changed theme shows after the next rebuild.
 update-initramfs -u
 ```
 
