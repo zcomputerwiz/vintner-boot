@@ -21,12 +21,30 @@ Target installation path on Debian systems: `/usr/share/plymouth/themes/vintner-
 | `bgrt-fallback.png` | Fallback boot logo (256x256 RGBA) when ACPI BGRT is unavailable |
 | `watermark.png` | Subtle branding watermark displayed at bottom center |
 | `throbber-*.png` | The moving spinner (frames 0001 to 0030, one turn takes 2 seconds) |
+| `progress-*.png` | The progress bar (0001 is empty, 0049 is full) |
+| `32/`, `64/` | Spinner, bar and watermark for small and large screens |
+| `draw.py` | Draws the spinner and the bar in the three sizes |
 | `entry.png` | Password input box background |
 | `lock.png` | Encryption lock symbol for password prompts |
 | `bullet.png` | Password character mask bullet |
 | `capslock.png` | Caps Lock active warning indicator |
 | `keyboard.png` | Keyboard indicator symbol |
 | `keymap-render.png` | Keymap preview / reference layout |
+
+## The progress bar
+
+The bar shows how far the start is, as well as that can be known. systemd tells Plymouth about each unit, and Plymouth keeps a record of when each one came (`/var/lib/plymouth/boot-duration`). In the next start it moves the bar towards the place where the same unit was last time, and by time in between. When a start hangs, the bar nearly stops.
+
+- The first start after an installation has no record. The bar then counts on 60 seconds.
+- The record is on the root file system, so the part of a start before that is mounted is counted by time too.
+- The record is written when Plymouth is asked to quit (`plymouth quit`) after `plymouth-read-write.service` ran. A product that ends `plymouthd` in another way gets a bar that only counts time.
+- `ProgressFunction=linear` and `ShowAnimationPercent=1.0` belong together: with Plymouth's defaults the bar runs ahead, and a fraction above 1 would ask for a picture that does not exist.
+
+Shutdown shows the spinner without a bar.
+
+## Sizes
+
+The theme has three sizes of the spinner, the bar and the watermark. The initramfs hook looks at the screen when it runs (`/sys/class/drm`; the panel of a laptop first) and puts one size into the initramfs: `32/` below 1000 lines, the theme's own folder below 1400 and for an unknown screen, `64/` above. On screens with more than 192 dots per inch Plymouth doubles every picture, and the hook counts half the lines. Another monitor gets its size with the next rebuild of the initramfs. Shutdown always shows the middle size.
 
 ## Package Installation & Configuration
 

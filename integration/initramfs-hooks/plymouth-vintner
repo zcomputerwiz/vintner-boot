@@ -9,9 +9,55 @@ prereqs()
 	echo "$PREREQ"
 }
 
+# screen_height SYSFS: the height of the screen that the boot screen is shown on, in the
+# units Plymouth draws in: on a screen with more than 192 dots per inch it doubles every
+# picture. The panel of a laptop counts more than a screen that is plugged in. Nothing
+# when it cannot be told.
+screen_height()
+{
+	found=
+	for c in "$1"/class/drm/card*-eDP-* "$1"/class/drm/card*-LVDS-* "$1"/class/drm/card*-DSI-* "$1"/class/drm/card*-*; do
+		[ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+		mode=$(head -n 1 "$c/modes" 2>/dev/null)
+		[ -n "$mode" ] && { found=$c; break; }
+	done
+	if [ -z "$found" ]; then
+		mode=$(tr , x < "$1/class/graphics/fb0/virtual_size" 2>/dev/null) || return 0
+	fi
+	w=${mode%%x*} h=${mode#*x}
+	h=${h%%[!0-9]*}
+	case "$w:$h" in :* | *: | *[!0-9:]*) return 0 ;; esac
+	# Bytes 21 and 22 of the EDID: width and height of the picture in centimetres.
+	if [ -n "$found" ] && [ "$h" -ge 1200 ]; then
+		# shellcheck disable=SC2046 # two numbers
+		set -- $(od -An -tu1 -j21 -N2 "$found/edid" 2>/dev/null)
+		if [ "${1:-0}" -gt 0 ] && [ "${2:-0}" -gt 0 ] &&
+			[ $((w * 254)) -gt $((192 * $1 * 100)) ] && [ $((h * 254)) -gt $((192 * $2 * 100)) ]; then
+			h=$((h / 2))
+		fi
+	fi
+	echo "$h"
+}
+
+# picture_folder SYSFS: the folder of the theme with the pictures for this screen; "." is
+# the middle size, for a screen of about 1080 lines and for one that is not known.
+picture_folder()
+{
+	h=$(screen_height "$1")
+	if [ -z "$h" ] || [ "$h" -eq 0 ]; then echo .
+	elif [ "$h" -lt 1000 ]; then echo 32
+	elif [ "$h" -lt 1400 ]; then echo .
+	else echo 64
+	fi
+}
+
 case $1 in
 prereqs)
 	prereqs
+	exit 0
+	;;
+--picture-folder) # for the test
+	picture_folder "$2"
 	exit 0
 	;;
 esac
@@ -32,6 +78,12 @@ THEME_DIR="/usr/share/plymouth/themes/vintner-bgrt"
 if [ -d "$THEME_DIR" ]; then
 	mkdir -p "${DESTDIR}${THEME_DIR}"
 	cp -a "${THEME_DIR}/." "${DESTDIR}${THEME_DIR}/"
+	# One size of the spinner, the bar and the watermark is enough in there.
+	folder=$(picture_folder /sys)
+	if [ "$folder" != . ] && [ -d "$THEME_DIR/$folder" ]; then
+		cp -a "$THEME_DIR/$folder/." "${DESTDIR}${THEME_DIR}/"
+	fi
+	rm -rf "${DESTDIR:?}${THEME_DIR}/32" "${DESTDIR:?}${THEME_DIR}/64"
 fi
 
 # Include early graphics drivers, tolerating missing modules

@@ -323,6 +323,16 @@ update-initramfs -u -k "$GENERIC_KVER"
 ')
 run_qemu "$CTRL_DISK" "$CTRL_PREP_SEED" "$OUT/ctrl-prep.log" 300 "$CTRL_VARS"
 
+# G11: Plymouth's record of the last start, with the long wait in the middle of it.
+LOOP=$(ci/lib/loop-attach.sh "$CTRL_DISK")
+sudo mount "${LOOP}p1" "$MNT"
+sudo install -m 644 -o "$(id -u)" "$MNT/var/lib/plymouth/boot-duration" "$OUT/boot-duration"
+python3 ci/graphics/inspector.py shape-record --record "$OUT/boot-duration" --out "$OUT/boot-duration-shaped"
+sudo cp "$OUT/boot-duration-shaped" "$MNT/var/lib/plymouth/boot-duration"
+sudo umount "$MNT"
+sudo losetup -d "$LOOP"
+LOOP=""
+
 # Boot control run and capture screendump
 CTRL_QMP_SOCK="$OUT/ctrl-qmp.sock"
 rm -f "$CTRL_QMP_SOCK" "$OUT/screendump-control.ppm"
@@ -331,6 +341,7 @@ python3 ci/graphics/inspector.py capture-dump \
 	--qmp-socket "$CTRL_QMP_SOCK" \
 	--out-ppm "$OUT/screendump-control.ppm" \
 	--ready-log "$OUT/ctrl-boot.log" \
+	--frames 9 --interval 5 \
 	--timeout 60 &
 CTRL_DUMP_PID=$!
 
@@ -348,7 +359,7 @@ if [ "$FIRMWARE" = "uefi" ]; then
 fi
 
 # --- 7. Evaluation and Gate Verification -------------------------------------
-echo "=== Step 7: Evaluating checks G0 to G10 ($FIRMWARE) ==="
+echo "=== Step 7: Evaluating checks G0 to G11 ($FIRMWARE) ==="
 python3 ci/graphics/inspector.py evaluate \
 	--firmware "$FIRMWARE" \
 	--out-dir "$OUT" \
