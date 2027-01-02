@@ -39,9 +39,10 @@ func runBIOSLoaderUpdate(a biosLoaderArgs, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "vintner loader-update %s: %v\n", a.sub, err)
 		return 1
 	}
+	var took string
 	say := func(msg string) int {
 		if msg != "" {
-			fmt.Fprintf(stdout, "vintner loader-update: %s\n", msg)
+			fmt.Fprintf(stdout, "%svintner loader-update: %s%s\n", shutdownLine(a.atShutdown, took), msg, took)
 		}
 		return 0
 	}
@@ -93,7 +94,7 @@ func runBIOSLoaderUpdate(a biosLoaderArgs, stdout, stderr io.Writer) int {
 		step, end := updateProgress("loader", biosloader.Steps)
 		o.Progress = step
 		msg, err = biosloader.Stage(context.Background(), o)
-		msg += end()
+		took = end()
 	case "confirm":
 		msg, err = biosloader.Confirm(o)
 	case "status":

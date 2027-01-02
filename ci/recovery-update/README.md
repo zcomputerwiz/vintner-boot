@@ -25,7 +25,8 @@ The newer package is the package under test with another recovery version (`ci/l
 | 10 | The shutdown after it writes recovery A again, with the backup's settings |
 | 11 | Everything is up to date |
 | 12 | The rewritten recovery A starts |
-| 13 | A few bytes in the middle of the backup are changed: a usual shutdown does not read it and leaves it |
-| 14 | The last check is made to look old: the next shutdown reads the images and writes the backup again |
+| 13 | A few bytes in the middle of the backup are changed: a usual shutdown does not read it and leaves it. With journald's own settings nothing of it is on the console |
+| 13a | The journal says that the images are up to date |
+| 14 | The last check is made to look old: the next shutdown reads the images and writes the backup again. The console says so, with journald's own settings |
 
 Results: `ci/out/recovery-update/<firmware>/rows.tsv`; the console of each start is in `<n>.txt`.

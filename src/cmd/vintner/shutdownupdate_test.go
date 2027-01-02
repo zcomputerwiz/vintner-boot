@@ -27,8 +27,20 @@ func TestUpdatesWaitAtABadMoment(t *testing.T) {
 	for _, run := range []func([]string, io.Writer, io.Writer) int{runLoaderUpdate, runRecoveryUpdate} {
 		var out, errb bytes.Buffer
 		if rc := run([]string{"stage", "--at-shutdown", "--boot-storage", t.TempDir(), "--payload-dir", t.TempDir()}, &out, &errb); rc != 0 ||
-			!strings.Contains(out.String(), "not now: /run/vintner/skip-update asks for none") || errb.Len() != 0 {
+			!strings.HasPrefix(out.String(), "<7>vintner ") || !strings.Contains(out.String(), "not now: /run/vintner/skip-update asks for none") || errb.Len() != 0 {
 			t.Errorf("exit %d, %q %q", rc, out.String(), errb.String())
+		}
+	}
+}
+
+// Only work, or a command given by a person, is worth a line on the console.
+func TestShutdownLine(t *testing.T) {
+	for _, c := range []struct {
+		atShutdown bool
+		took, want string
+	}{{true, "", "<7>"}, {true, " [0.8 s]", ""}, {false, "", ""}, {false, " [0.8 s]", ""}} {
+		if got := shutdownLine(c.atShutdown, c.took); got != c.want {
+			t.Errorf("at shutdown %v, took %q: %q, want %q", c.atShutdown, c.took, got, c.want)
 		}
 	}
 }

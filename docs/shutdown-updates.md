@@ -17,7 +17,7 @@ While an update is being prepared or written, `/run/vintner/update.json` exists.
 
 A reader has to keep running during the shutdown, as Plymouth does, and must not wait for the file: it appears only when there is something to do.
 
-The line that each service prints ends with the time its steps took, for example `[0.8 s]`. A recovery update writes one image of about 25 MB, twice that on a disk that starts on both firmwares. The limits in the units, 180 and 90 seconds, are there to end an update on a failing disk, not the time to expect.
+A service that changed something says so on the console, and the line ends with the time its steps took, for example `[0.8 s]`. An error is written there too. Everything else, such as "the recovery images are up to date" at most shutdowns or why an update waits, is for the journal only (`journalctl -b -1 -u vintner-recovery-update -u vintner-loader-update`). To have those lines on the console too, set `MaxLevelConsole=debug` in `journald.conf`. A recovery update writes one image of about 25 MB, twice that on a disk that starts on both firmwares. The limits in the units, 180 and 90 seconds, are there to end an update on a failing disk, not the time to expect.
 
 If somebody holds the power button all the same, nothing is lost: see "Power cuts" in both pages.
 
@@ -31,7 +31,7 @@ Once a week a shutdown reads the recovery images and the installed package as a 
 
 ## When an update waits
 
-At a shutdown, both services do nothing, and say why, when
+At a shutdown, both services do nothing, and say why in the journal, when
 
 - the machine runs on batteries, all of them below 20 %, with no other supply online and none of them charging or full;
 - a UPS is shutting the machine down: `/etc/killpower` (NUT's usual `POWERDOWNFLAG`) or `/etc/apcupsd/powerfail` exists;

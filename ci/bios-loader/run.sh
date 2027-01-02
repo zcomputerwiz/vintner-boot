@@ -58,6 +58,9 @@ sudo cp "$OUT/vintner-testpoints" "$MNT/usr/local/sbin/vintner-testpoints"
 sudo cp ci/hardware/collect.sh "$MNT/root/collect.sh"
 echo not-in-the-report | sudo tee "$MNT/etc/hostname" >/dev/null
 sudo touch "$MNT/etc/cloud/cloud-init.disabled"
+# The rows read on the console what the services say, also the lines meant for the journal only.
+sudo mkdir -p "$MNT/etc/systemd/journald.conf.d"
+printf '[Journal]\nMaxLevelConsole=debug\n' | sudo tee "$MNT/etc/systemd/journald.conf.d/console.conf" >/dev/null
 sudo tee "$MNT/usr/local/bin/vintner-lifecycle-report.sh" >/dev/null <<'EOF'
 #!/bin/bash
 exec > /dev/ttyS0 2>&1

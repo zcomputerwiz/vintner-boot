@@ -198,6 +198,9 @@ sudo mv "$MNT/etc/resolv.conf.ci-save" "$MNT/etc/resolv.conf"
 sudo rm -f "$MNT/root/vintner-platform.deb"
 [ -s "$MNT/etc/machine-id" ] || tr -d - < /proc/sys/kernel/random/uuid | sudo tee "$MNT/etc/machine-id" >/dev/null
 sudo touch "$MNT/etc/cloud/cloud-init.disabled"
+# The rows read on the console what the services say, also the lines meant for the journal only.
+sudo mkdir -p "$MNT/etc/systemd/journald.conf.d"
+printf '[Journal]\nMaxLevelConsole=debug\n' | sudo tee "$MNT/etc/systemd/journald.conf.d/console.conf" >/dev/null
 echo "console=ttyS0,115200" | sudo tee "$MNT/etc/kernel/cmdline" >/dev/null
 
 # The stand-ins, built with the guest's own ukify and kernel.

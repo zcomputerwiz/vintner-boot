@@ -109,25 +109,25 @@ func runRecoveryUpdate(args []string, stdout, stderr io.Writer) int {
 	if o.Payload, err = open(*payloads); err != nil {
 		return fail(err)
 	}
-	var msg string
+	var msg, took string
 	if sub == "stage" {
 		// Not worth missing an update for.
 		if k, err := recoveryupdate.UpdateKeymap(dir, *keyboard); err != nil {
 			fmt.Fprintf(stderr, "vintner recovery-update stage: the keyboard layout for recovery: %v\n", err)
 		} else if k != "" {
-			fmt.Fprintf(stdout, "vintner recovery-update: recovery uses the keyboard layout %s now\n", k)
+			fmt.Fprintf(stdout, "%svintner recovery-update: recovery uses the keyboard layout %s now\n", shutdownLine(*atShutdown, ""), k)
 		}
 		step, end := updateProgress("recovery", recoveryupdate.Steps)
 		o.Progress = step
 		msg, err = recoveryupdate.Stage(context.Background(), o, m)
-		msg += end()
+		took = end()
 	} else {
 		msg, err = recoveryupdate.Status(o, m)
 	}
 	if err != nil {
 		return fail(err)
 	}
-	fmt.Fprintf(stdout, "vintner recovery-update: %s\n", msg)
+	fmt.Fprintf(stdout, "%svintner recovery-update: %s%s\n", shutdownLine(*atShutdown, took), msg, took)
 	return 0
 }
 
