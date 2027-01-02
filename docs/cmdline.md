@@ -20,6 +20,8 @@ The root and the boot storage identity come from the installation, so the file m
 
 A variant's tokens (`variants.d`, [`variants.md`](variants.md)) are added after the composed line.
 
+A desktop product that shows a boot screen should use `quiet loglevel=3 splash vt.global_cursor_default=0`; why `loglevel=3` is needed besides `quiet` is in [`graphics/plymouth-theme/README.md`](../graphics/plymouth-theme/README.md#kernel-command-line-parameters).
+
 ## When it applies
 
 - **`vintner install`** reads the file from the target and publishes generation 1 with it.
