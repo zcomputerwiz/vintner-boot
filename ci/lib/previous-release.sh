@@ -30,8 +30,14 @@ install_map() { # tree command
 		for f in "$1"/$from; do "$2" "$f" "$PKG/${to%/}/$(basename "$f")"; done
 	done < "$1/debian/vintner-core.install"
 }
-gone() { rm -f "$2"; }
-put() { install -D -m "$([ -x "$1" ] && echo 0755 || echo 0644)" "$1" "$2"; }
+# A line of the list can name a folder (the sizes of the boot screen's pictures).
+gone() { rm -rf "${2:?}"; }
+put() {
+	local f
+	while IFS= read -r -d '' f; do
+		install -D -m "$([ -x "$f" ] && echo 0755 || echo 0644)" "$f" "$2${f#"$1"}"
+	done < <(find "$1" -type f -print0)
+}
 install_map . gone
 install_map "$WORK/src" put
 echo "$REF"
