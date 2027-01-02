@@ -161,6 +161,7 @@ Then run a suite as its CI job does. Most build the recovery image first:
 | `bios-loader` | `ci/bios-loader/run.sh` |
 | `recovery-update-uefi`, `recovery-update-bios` | `recovery/build.sh && ci/recovery-update/run.sh <uefi\|bios>` |
 | `update-boot-uefi`, `update-boot-bios` | `recovery/build.sh && ci/update-boot/run.sh <uefi\|bios>` |
+| `drivers-uefi` | `recovery/build.sh && ci/drivers/run.sh uefi` |
 | `secure-boot-b` | `recovery/build.sh && ci/secure-boot-b/run.sh` |
 | (not on GitHub) NVIDIA's driver and a kernel update | `recovery/build.sh && ci/secure-boot-b/run.sh nvidia` |
 

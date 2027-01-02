@@ -15,6 +15,7 @@ import (
 
 	"github.com/zcomputerwiz/vintner-boot/src/internal/bls"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/bootstorage"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/dkms"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/efivar"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/grubenv"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/manifest"
@@ -342,6 +343,15 @@ func cmdBless(args []string) {
 
 	for _, r := range reports {
 		fmt.Println(r)
+	}
+	// The boot is good all the same: whether the machine can do without a driver is
+	// for the product's own check to say (docs/health-checks.md).
+	for _, img := range m.Images {
+		if img.Generation == bootedGen {
+			for _, d := range dkms.MissingFor(*rootDir, img.Kernel.ABI) {
+				fmt.Println(d.Detail)
+			}
+		}
 	}
 
 	for _, a := range actions {

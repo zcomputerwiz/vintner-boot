@@ -121,6 +121,8 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		SecureBootDir:  *secureBootDir,
 		SigEnforcePath: *sigEnforce,
 		Reports:        reports,
+		RootDir:        *rootDir,
+		NewestKernel:   func(abi string) string { return publish.NewestKernel(*rootDir, abi) },
 		Updates: updatesStatus(updatesArgs{payloads: *payloads, bootStorage: dir, esp: *esp, efivars: *efivarsDir,
 			secureBoot: *secureBootDir, loaderState: *loaderState, cmdline: string(cmdline), uefi: uefi}, m, v),
 	})
@@ -176,6 +178,16 @@ func printStatus(w io.Writer, r *status.Report) {
 		fmt.Fprintf(w, " (%s)", r.Modules.Reason)
 	}
 	fmt.Fprintln(w)
+	for _, d := range r.Drivers.Missing {
+		when := "installed, but not what boots next"
+		switch {
+		case d.Running:
+			when = "the running one"
+		case d.Next:
+			when = "what boots next"
+		}
+		fmt.Fprintf(w, "%s (this kernel is %s)\n", d.Detail, when)
+	}
 	for _, u := range []struct {
 		name string
 		s    updatestate.Status

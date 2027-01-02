@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/zcomputerwiz/vintner-boot/src/internal/manifest"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/version"
 )
 
 // The hooks that run Publish on their own, without anybody asking for it.
@@ -27,65 +28,23 @@ var rcRe = regexp.MustCompile(`^rc[0-9]+-?`)
 
 // splitABI splits a kernel ABI into version and flavour:
 // 6.12.122+deb13-cloud-amd64 is 6.12.122+deb13 and cloud-amd64.
-func splitABI(abi string) (version, flavour string) {
+func splitABI(abi string) (ver, flavour string) {
 	loc := flavourRe.FindStringSubmatchIndex(abi)
 	if loc == nil {
 		return abi, ""
 	}
-	version, flavour = abi[:loc[0]], abi[loc[2]:]
+	ver, flavour = abi[:loc[0]], abi[loc[2]:]
 	if rc := rcRe.FindString(flavour); rc != "" {
-		return version + "~" + strings.TrimSuffix(rc, "-"), flavour[len(rc):]
+		return ver + "~" + strings.TrimSuffix(rc, "-"), flavour[len(rc):]
 	}
-	return version, flavour
-}
-
-// compareVersions orders two version strings as dpkg does: digits by value, "~" before
-// the end, the end before letters, letters before everything else.
-func compareVersions(a, b string) int {
-	digit := func(c byte) bool { return c >= '0' && c <= '9' }
-	order := func(s string) int {
-		switch {
-		case s == "" || digit(s[0]):
-			return 0
-		case s[0] == '~':
-			return -1
-		case s[0] >= 'a' && s[0] <= 'z' || s[0] >= 'A' && s[0] <= 'Z':
-			return int(s[0])
-		}
-		return int(s[0]) + 256
-	}
-	number := func(s string) (num, rest string) {
-		n := 0
-		for n < len(s) && digit(s[n]) {
-			n++
-		}
-		return strings.TrimLeft(s[:n], "0"), s[n:]
-	}
-	for a != "" || b != "" {
-		for a != "" && !digit(a[0]) || b != "" && !digit(b[0]) {
-			if d := order(a) - order(b); d != 0 {
-				return d
-			}
-			a, b = a[1:], b[1:]
-		}
-		var na, nb string
-		na, a = number(a)
-		nb, b = number(b)
-		if len(na) != len(nb) {
-			return len(na) - len(nb)
-		}
-		if c := strings.Compare(na, nb); c != 0 {
-			return c
-		}
-	}
-	return 0
+	return ver, flavour
 }
 
 // compareABIs orders kernels by version and, for one version, by flavour.
 func compareABIs(a, b string) int {
 	va, fa := splitABI(a)
 	vb, fb := splitABI(b)
-	if c := compareVersions(va, vb); c != 0 {
+	if c := version.Compare(va, vb); c != 0 {
 		return c
 	}
 	return strings.Compare(fa, fb)
@@ -101,6 +60,18 @@ func installedKernels(rootDir string) []string {
 		}
 	}
 	return abis
+}
+
+// NewestKernel is the newest installed kernel of the flavour of abi, or "".
+func NewestKernel(rootDir, abi string) string {
+	_, flavour := splitABI(abi)
+	newest := ""
+	for _, k := range installedKernels(rootDir) {
+		if _, f := splitABI(k); f == flavour && (newest == "" || compareABIs(k, newest) > 0) {
+			newest = k
+		}
+	}
+	return newest
 }
 
 // defaultImage is the image that boots by default: the newest one that is not bad.

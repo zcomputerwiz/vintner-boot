@@ -9,11 +9,13 @@ package status
 
 import (
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/zcomputerwiz/vintner-boot/src/internal/bls"
+	"github.com/zcomputerwiz/vintner-boot/src/internal/dkms"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/efivar"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/manifest"
 	"github.com/zcomputerwiz/vintner-boot/src/internal/nextboot"
@@ -52,6 +54,7 @@ type Report struct {
 	// a tier without one.
 	MachineKey *string `json:"machine_key"`
 	Modules    Modules `json:"modules"`
+	Drivers    Drivers `json:"drivers"`
 	Tries      int     `json:"tries"`
 
 	Generations  []Generation `json:"generations"`
@@ -99,6 +102,25 @@ type Modules struct {
 	// where it is not known.
 	RequiresSignature *bool  `json:"requires_signature"`
 	Reason            string `json:"reason,omitempty"`
+}
+
+// Drivers says which drivers DKMS did not build for a kernel that matters. They are no
+// Health finding: the installation is in order, and the kernel starts without them.
+type Drivers struct {
+	Missing []MissingDriver `json:"missing"`
+}
+
+// MissingDriver is a driver that is not installed for the kernel that runs, for the one
+// that boots next, or (neither Running nor Next) for a newer one that is installed but
+// has no image: Debian's hooks publish none when a driver does not build.
+type MissingDriver struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	ABI     string `json:"abi"`
+	Running bool   `json:"running"`
+	Next    bool   `json:"next"`
+	Reason  string `json:"reason"` // the dkms.Reason* words
+	Detail  string `json:"detail"` // a sentence for people
 }
 
 // Generation is one recorded image.
@@ -183,6 +205,10 @@ type Inputs struct {
 	DKMSDropIn string
 	// Updates is what updatestate says; an empty word becomes updatestate.None.
 	Updates Updates
+	// RootDir is the running system, whose DKMS records are read; empty reads none.
+	RootDir string
+	// NewestKernel gives the newest installed kernel of the same flavour as abi.
+	NewestKernel func(abi string) string
 	// Reports are findings of reconciliation, added to the health report.
 	Reports []string
 }
@@ -272,7 +298,9 @@ func Build(in Inputs) *Report {
 			u.State = updatestate.None
 		}
 	}
-	r.Restart = restart(in, r)
+	next := bootsNext(in, r)
+	r.Restart = restart(r, next)
+	r.Drivers = drivers(in, r, next)
 
 	r.Health = append([]string{}, in.Reports...)
 	r.Health = append(r.Health, state.CheckHealth(m, in.View, in.EfivarsDir, in.SecureBootDir, in.IsUEFI)...)
@@ -281,21 +309,76 @@ func Build(in Inputs) *Report {
 	return r
 }
 
+// bootsNext is the generation that boots next by default, nil when that is not known
+// or when no generation is running (a recovery boot).
+func bootsNext(in Inputs, r *Report) *Generation {
+	if runningGeneration(r) == nil || in.View == nil {
+		return nil
+	}
+	inv := &nextboot.Inventory{ConfFiles: in.View.LoaderEntries, Env: in.View.GrubEnv}
+	for name := range in.View.UEFIFiles {
+		inv.UEFIFiles = append(inv.UEFIFiles, name)
+	}
+	next, err := nextboot.BootsNext(in.IsUEFI, inv)
+	if err != nil {
+		return nil
+	}
+	return r.generation(next)
+}
+
+// runningGeneration is the generation that this boot started, itself or a variant.
+func runningGeneration(r *Report) *Generation {
+	if (r.Booted.Kind != KindGeneration && r.Booted.Kind != KindVariant) || r.Booted.Generation == nil {
+		return nil
+	}
+	return r.generation(*r.Booted.Generation)
+}
+
+func (r *Report) generation(n int) *Generation {
+	for i := range r.Generations {
+		if r.Generations[i].Generation == n {
+			return &r.Generations[i]
+		}
+	}
+	return nil
+}
+
+// drivers looks for missing ones in the kernels that matter to the person: an older
+// kernel that only waits as a fallback is not looked at.
+func drivers(in Inputs, r *Report, next *Generation) Drivers {
+	out := Drivers{Missing: []MissingDriver{}}
+	running := runningGeneration(r)
+	if in.RootDir == "" || running == nil {
+		return out
+	}
+	kernels := []string{running.ABI}
+	nextABI := ""
+	if next != nil {
+		nextABI = next.ABI
+		kernels = append(kernels, nextABI)
+	}
+	if in.NewestKernel != nil {
+		if k := in.NewestKernel(kernels[len(kernels)-1]); k != "" {
+			kernels = append(kernels, k)
+		}
+	}
+	for i, abi := range kernels {
+		if slices.Contains(kernels[:i], abi) {
+			continue
+		}
+		for _, d := range dkms.MissingFor(in.RootDir, abi) {
+			out.Missing = append(out.Missing, MissingDriver{Name: d.Name, Version: d.Version, ABI: abi,
+				Running: abi == running.ABI, Next: abi == nextABI, Reason: d.Reason, Detail: d.Detail})
+		}
+	}
+	return out
+}
+
 // restart says what waits for one.
-func restart(in Inputs, r *Report) Restart {
+func restart(r *Report, next *Generation) Restart {
 	out := Restart{Reasons: []string{}}
-	if (r.Booted.Kind == KindGeneration || r.Booted.Kind == KindVariant) && r.Booted.Generation != nil && in.View != nil {
-		inv := &nextboot.Inventory{ConfFiles: in.View.LoaderEntries, Env: in.View.GrubEnv}
-		for name := range in.View.UEFIFiles {
-			inv.UEFIFiles = append(inv.UEFIFiles, name)
-		}
-		if next, err := nextboot.BootsNext(in.IsUEFI, inv); err == nil && next > *r.Booted.Generation {
-			for _, g := range r.Generations {
-				if g.Generation == next && g.State != "GOOD" {
-					out.Reasons = append(out.Reasons, RestartImage)
-				}
-			}
-		}
+	if next != nil && next.Generation > *r.Booted.Generation && next.State != "GOOD" {
+		out.Reasons = append(out.Reasons, RestartImage)
 	}
 	if r.Updates.Recovery.Restart {
 		out.Reasons = append(out.Reasons, RestartRecovery)
