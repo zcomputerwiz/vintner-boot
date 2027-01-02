@@ -156,7 +156,7 @@ else:
 # ---------------------------------------------------------------------------
 # S3: No PNG in graphics/plymouth-theme/ is unlisted in the table
 # ---------------------------------------------------------------------------
-actual_pngs = {p.name for p in theme_dir.glob("*.png")}
+actual_pngs = {p.relative_to(theme_dir).as_posix() for p in theme_dir.rglob("*.png")}
 unlisted = sorted(actual_pngs - set(EXPECTED_ASSETS.keys()))
 
 if unlisted:
@@ -293,7 +293,62 @@ else:
     else:
         check_pass("S6", "Initramfs hook validation", "Executable mode 100755, '#!/bin/sh' shebang, and 'sh -n' syntax valid")
 
-print(f"\nVerification summary: {6 - failures}/6 checks passed.")
+# ---------------------------------------------------------------------------
+# S7: The spinner and the bar are what draw.py draws.
+# ---------------------------------------------------------------------------
+r = subprocess.run([sys.executable, str(theme_dir / "draw.py"), "--check"], capture_output=True, text=True)
+if r.returncode == 0:
+    check_pass("S7", "Spinner and bar", r.stdout.strip())
+else:
+    check_fail("S7", "Spinner and bar", (r.stderr.strip().splitlines() or ["draw.py failed"])[0])
+
+# ---------------------------------------------------------------------------
+# S8: The initramfs hook picks the size of the pictures for the screen.
+# ---------------------------------------------------------------------------
+import tempfile
+
+def edid(width_cm, height_cm):
+    return b"\0" * 21 + bytes([width_cm, height_cm]) + b"\0" * 105
+
+# Connectors (name, status, modes, EDID), the framebuffer's size, and the folder.
+SCREENS = [
+    ("laptop 1366x768", [("card0-eDP-1", "connected", "1366x768\n", edid(31, 17))], None, "32"),
+    ("laptop 1920x1080", [("card0-eDP-1", "connected", "1920x1080\n1280x720\n", edid(34, 19))], None, "."),
+    ("monitor 2560x1440, 27 inch", [("card0-DP-1", "connected", "2560x1440\n", edid(60, 34))], None, "64"),
+    ("laptop 3840x2160, doubled", [("card1-eDP-1", "connected", "3840x2160\n", edid(34, 19))], None, "."),
+    ("laptop 2560x1600, doubled", [("card1-eDP-1", "connected", "2560x1600\n", edid(29, 18))], None, "32"),
+    ("television 3840x2160", [("card0-HDMI-A-1", "connected", "3840x2160\n", edid(121, 68))], None, "64"),
+    ("4K without EDID", [("card0-DP-1", "connected", "3840x2160\n", b"")], None, "64"),
+    ("laptop panel before a monitor", [("card0-DP-1", "connected", "2560x1440\n", edid(60, 34)),
+                                       ("card0-eDP-1", "connected", "1366x768\n", edid(31, 17))], None, "32"),
+    ("nothing plugged in", [("card0-DP-1", "disconnected", "", b"")], None, "."),
+    ("framebuffer only", [], "1024,768\n", "32"),
+    ("interlaced mode", [("card0-HDMI-A-1", "connected", "1920x1080i\n", edid(52, 29))], None, "."),
+    ("nonsense", [("card0-DP-1", "connected", "what\n", b"")], None, "."),
+    ("no screen at all", [], None, "."),
+]
+s8_errors = []
+for name, connectors, framebuffer, want in SCREENS:
+    with tempfile.TemporaryDirectory() as tmp:
+        for connector, status, modes, blob in connectors:
+            d = Path(tmp) / "class/drm" / connector
+            d.mkdir(parents=True)
+            (d / "status").write_text(status + "\n")
+            (d / "modes").write_text(modes)
+            (d / "edid").write_bytes(blob)
+        if framebuffer:
+            d = Path(tmp) / "class/graphics/fb0"
+            d.mkdir(parents=True)
+            (d / "virtual_size").write_text(framebuffer)
+        r = subprocess.run(["sh", str(hook_path), "--picture-folder", tmp], capture_output=True, text=True)
+        if r.returncode != 0 or r.stdout.strip() != want:
+            s8_errors.append(f"{name}: got {r.stdout.strip()!r} {r.stderr.strip()}, want {want!r}")
+if s8_errors:
+    check_fail("S8", "Picture size for the screen", "; ".join(s8_errors))
+else:
+    check_pass("S8", "Picture size for the screen", f"{len(SCREENS)} screens")
+
+print(f"\nVerification summary: {8 - failures}/8 checks passed.")
 if failures > 0:
     sys.exit(1)
 EOF

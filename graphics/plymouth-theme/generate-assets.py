@@ -14,7 +14,9 @@ THEME_DIR = Path(__file__).resolve().parent
 
 EXPECTED_HASHES = {
     "bgrt-fallback.png": "00f5fbcb28949622ce2904a4f6b3c65144b2f3f30eacc2534fa851d104a0b825",
-    "watermark.png": "0707a87d42b94d01e9e3b568b591242d552420bcbe8511d643b449d70d98c27b",
+    "32/watermark.png": "0707a87d42b94d01e9e3b568b591242d552420bcbe8511d643b449d70d98c27b",
+    "watermark.png": "f1b7418d32d0c6cfb2d575fdd2b26d8385cc300010b072f042eb46b6cb6aa4f7",
+    "64/watermark.png": "d27f0d8722011a8f7bec1b17d5e0ba4d50a369807aa01eb0900c5475eb4f80e8",
 }
 
 def verify_assets(theme_dir: Path = THEME_DIR) -> bool:

@@ -207,10 +207,10 @@ def qmp_command(sock, cmd):
                 pass
     return {}
 
-def capture_screendump(qmp_sock_path, out_ppm_path, timeout_secs=60, ready_log=None, frames=0):
+def capture_screendump(qmp_sock_path, out_ppm_path, timeout_secs=60, ready_log=None, frames=0, interval=0.3):
     """Connects to QEMU QMP socket and captures non-blank screendump.
 
-    Then takes `frames` more, 0.3 s apart, as <out_ppm_path>.frame<n>: the spinner is a
+    Then takes `frames` more, `interval` seconds apart, as <out_ppm_path>.frame<n>: the spinner is a
     moving picture, and one dump cannot show that it moves (G10).
     """
     start_time = time.time()
@@ -285,7 +285,7 @@ def capture_screendump(qmp_sock_path, out_ppm_path, timeout_secs=60, ready_log=N
 
     if captured:
         for n in range(1, frames + 1):
-            time.sleep(0.3)
+            time.sleep(interval)
             qmp_command(sock, {"execute": "screendump", "arguments": {"filename": f"{out_ppm_path}.frame{n}"}})
 
     try:
@@ -350,7 +350,7 @@ def compare_logo_area(ppm_path, ref_rgba, ref_w=256, ref_h=256):
     mad = total_abs_diff / total_channels
     return mad, (x0, y0, ref_w, ref_h), non_black_logo
 
-def read_spinner(ppm_path, size=32):
+def read_spinner(ppm_path, size=48):
     """
     Returns the pixels where two-step draws the spinner (HorizontalAlignment=.5,
     VerticalAlignment=.7: its centre) and how many of them are not black.
@@ -360,6 +360,45 @@ def read_spinner(ppm_path, size=32):
     y0 = int(0.7 * screen_h - size / 2.0)
     box = b"".join(data[(y * screen_w + x0) * 3:(y * screen_w + x0 + size) * 3] for y in range(y0, y0 + size))
     return box, sum(1 for i in range(0, len(box), 3) if any(box[i:i + 3]))
+
+def read_bar(ppm_path):
+    """How far the progress bar is filled, 0 to 1, or None when there is no bar."""
+    screen_w, screen_h, data = parse_ppm(ppm_path)
+    edge, last_green = None, None
+    for y in range(int(0.7 * screen_h) + 28, int(0.7 * screen_h) + 100):
+        row = data[y * screen_w * 3:(y + 1) * screen_w * 3]
+        lit = [x for x in range(screen_w) if any(row[x * 3:x * 3 + 3])]
+        if len(lit) > 200 and (edge is None or lit[-1] - lit[0] > edge[1] - edge[0]):
+            edge = (lit[0], lit[-1])
+        for x in lit:
+            r, g, b = row[x * 3:x * 3 + 3]
+            if g > 100 and g - r > 40 and g - b > 40:
+                last_green = max(last_green or 0, x)
+    if edge is None:
+        return None
+    return 0.0 if last_green is None else (last_green - edge[0]) / (edge[1] - edge[0])
+
+# The step at which the control start waits, as a part of the whole start (G11).
+STEP_BEFORE, STEP_AFTER = 0.5, 0.6
+
+def shape_record(in_path, out_path):
+    """
+    Plymouth's record of a start has a line "<part of the whole time>:<step>" for each step.
+    The test service sleeps for almost the whole start, so nearly all steps are before 0.2
+    or after 0.8. This moves them: what comes before the sleep fills the first half, what
+    comes after it begins at 0.6. A bar that follows the steps then waits near the middle.
+    """
+    lines = [l.split(":", 1) for l in Path(in_path).read_text().splitlines() if ":" in l]
+    steps = [(float(t), name) for t, name in lines]
+    gap, at = max((b[0] - a[0], i) for i, (a, b) in enumerate(zip(steps, steps[1:])))
+    before, after = steps[:at + 1], steps[at + 1:]
+    print(f"record: {len(steps)} steps, {len(before)} before a pause of {gap:.2f} at {before[-1][0]:.2f}")
+    if gap < 0.3:
+        sys.exit("shape-record FAIL: the record has no long pause")
+    low, high = before[-1][0], after[0][0]
+    out = [(t / low * STEP_BEFORE, n) for t, n in before]
+    out += [(STEP_AFTER + (t - high) / max(1 - high, 0.001) * (0.99 - STEP_AFTER), n) for t, n in after]
+    Path(out_path).write_text("".join(f"{t:.3f}:{n}\n" for t, n in out))
 
 def clean_ansi(text):
     return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text).replace("\r", "")
@@ -569,7 +608,8 @@ def cmd_evaluate(args):
     drivers_present = gfx_evidence.get("KERNEL_DRIVERS_PRESENT", "")
     
     # Parse asset list from README
-    readme_assets = parse_readme_assets("ci/graphics/README.md")
+    # The hook puts the pictures of one size into the theme's own folder.
+    readme_assets = [a for a in parse_readme_assets("ci/graphics/README.md") if "/" not in a]
     theme_assets = [f"usr/share/plymouth/themes/vintner-bgrt/{a}" for a in readme_assets]
     theme_file = "usr/share/plymouth/themes/vintner-bgrt/vintner-bgrt.plymouth"
     required_in_initrd = [theme_file] + theme_assets
@@ -700,6 +740,19 @@ def cmd_evaluate(args):
     evidence = f"{len(spinner)} dumps 0.3 s apart: spinner drawn in {drawn}, {different} different pictures"
     rows.append(("G10", fw, "PASS" if len(spinner) >= 3 and drawn == len(spinner) and different >= 3 else "FAIL", evidence))
 
+    # --- G11: the bar follows the steps of the start --------------------------
+    # The control start has a record in which everything up to its long wait is the first
+    # half (shape_record). A bar that only counted the seconds would be near 10% at first
+    # and go on to 80% and more.
+    first = [read_bar(f) for f in frame_files]
+    waiting = [read_bar(f) for f in sorted(out_dir.glob("screendump-control.ppm.frame*"))]
+    shown = lambda bars: " ".join("none" if b is None else f"{b * 100:.0f}%" for b in bars)
+    good = (len(first) >= 3 and None not in first and len(waiting) >= 6 and None not in waiting
+            and waiting == sorted(waiting) and waiting[0] >= 0.35 and waiting[-1] <= 0.85)
+    rows.append(("G11", fw, "PASS" if good else "FAIL",
+                 f"no record yet, in the first seconds: {shown(first)}; with a record, waiting at a step between "
+                 f"{STEP_BEFORE * 100:.0f}% and {STEP_AFTER * 100:.0f}%, every 5 s: {shown(waiting)}"))
+
     # --- G8 (BIOS only): Framebuffer ------------------------------------------
     if fw == "bios":
         fb_name = gfx_evidence.get("FB_NAME", "none")
@@ -746,9 +799,9 @@ def cmd_check_results(args):
         sys.exit(f"check-results FAIL: {results_file} not found")
 
     if fw == "uefi":
-        expected_ids = ["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G7-control", "G9", "G10"]
+        expected_ids = ["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G7-control", "G9", "G10", "G11"]
     else:
-        expected_ids = ["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G7-control", "G8", "G10"]
+        expected_ids = ["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G7-control", "G8", "G10", "G11"]
 
     actual = {}
     duplicates = []
@@ -805,6 +858,11 @@ def main():
     p_dump.add_argument("--timeout", type=int, default=60)
     p_dump.add_argument("--ready-log", default=None)
     p_dump.add_argument("--frames", type=int, default=0)
+    p_dump.add_argument("--interval", type=float, default=0.3)
+
+    p_shape = sub.add_parser("shape-record")
+    p_shape.add_argument("--record", required=True)
+    p_shape.add_argument("--out", required=True)
 
     p_red = sub.add_parser("create-red-png")
     p_red.add_argument("--out-png", required=True)
@@ -823,8 +881,10 @@ def main():
 
     args = parser.parse_args()
     if args.cmd == "capture-dump":
-        ok = capture_screendump(args.qmp_socket, args.out_ppm, args.timeout, args.ready_log, args.frames)
+        ok = capture_screendump(args.qmp_socket, args.out_ppm, args.timeout, args.ready_log, args.frames, args.interval)
         sys.exit(0 if ok else 1)
+    elif args.cmd == "shape-record":
+        shape_record(args.record, args.out)
     elif args.cmd == "create-red-png":
         create_solid_red_png(args.out_png)
     elif args.cmd == "create-splash-bmp":

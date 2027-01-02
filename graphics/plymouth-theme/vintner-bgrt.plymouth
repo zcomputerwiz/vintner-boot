@@ -23,6 +23,10 @@ ProgressBarBackgroundColor=0x30343f
 ProgressBarForegroundColor=0x912044
 DialogClearsFirmwareBackground=true
 MessageBelowAnimation=true
+# The bar (progress-*.png) shows the progress as Plymouth estimates it: the steps of this start
+# compared with those of the last one. Without these two lines it runs ahead, to about 80% at half time.
+ProgressFunction=linear
+ShowAnimationPercent=1.0
 
 [boot-up]
 UseEndAnimation=false
