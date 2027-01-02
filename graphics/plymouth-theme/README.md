@@ -67,7 +67,9 @@ update-initramfs -u
 For flicker-free splash operation, normal UKI or BIOS boot entries should include:
 
 ```text
-quiet splash vt.global_cursor_default=0
+quiet loglevel=3 splash vt.global_cursor_default=0
 ```
+
+`quiet` alone still lets the kernel's error messages through to the screen, and some PCs print one at every start that means nothing to their user, such as `x86/cpu: SGX disabled or unsupported by BIOS.` `loglevel=3` keeps those off the screen too. It must come after `quiet`, which sets the level itself. Critical messages and a kernel panic still show, and everything is in the log (`journalctl -k -b`).
 
 Serial console output (e.g. `console=ttyS0,115200`) remains functional for automated logging and failure diagnosis while suppressing console noise on the graphical display (`console=tty0`).
